@@ -20,7 +20,10 @@ data class BrentPriceObservation(
     val fetchedAt: String,
     val isStale: Boolean = false,
     val isSynthetic: Boolean = false,
-    val source: String = "OilPriceAPI"
+    val source: String = "Market Data",
+    val previousClose: Double? = null,
+    val change24h: Double? = null,
+    val change24hPercent: Double? = null
 )
 
 enum class DataFreshnessStatus {

@@ -15,7 +15,7 @@
 [Security](#-security--privacy)
 
 [![CI](https://github.com/Greenhawk5/HAWKLYX/actions/workflows/ci.yml/badge.svg)](https://github.com/Greenhawk5/HAWKLYX/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/release/Greenhawk5/HAWKLYX?style=for-the-badge&color=62E59A&label=Version)](https://github.com/Greenhawk5/HAWKLYX/releases/latest)
+[![Version](https://img.shields.io/badge/Version-1.5.0-62E59A?style=for-the-badge)](https://github.com/Greenhawk5/HAWKLYX/tree/1.5.0)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-UI-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
@@ -33,7 +33,7 @@
 
 ## ✦ About
 
-**HAWKLYX** is an Android application for monitoring Brent crude oil prices (`BRENT_CRUDE_USD`). It combines a dark market interface, two Android home-screen widgets, interactive historical charts, and a Cloudflare Worker backend that coordinates upstream requests and preserves the last verified quote when the provider is unavailable.
+**HAWKLYX** is an Android application for monitoring Brent crude oil prices (`BRENT_CRUDE_USD`). It combines a dark market interface with full English (`en`) and Persian (`fa`) RTL support, two Android home-screen widgets with cache-only animated manual refresh, interactive historical charts, and a Cloudflare Worker backend that collects quotes every 5 minutes and preserves the last verified observation when the provider is unavailable.
 
 The guiding principle is simple: **market data should be easy to glance at, honest about its freshness, and resilient when connectivity or upstream services fail.**
 
@@ -43,42 +43,44 @@ The guiding principle is simple: **market data should be easy to glance at, hone
 
 | | |
 |---|---|
-| **Instrument** | Brent crude oil, quoted in USD per barrel |
+| **Instrument** | Brent crude oil, quoted in USD per barrel (`BRENT_CRUDE_USD`) |
 | **Android app** | Kotlin, Jetpack Compose, Android home-screen widgets |
+| **Languages** | English (`en`, default LTR) and Persian (`fa`, full RTL) |
 | **Minimum Android version** | Android 8.0 (API 26) |
 | **Backend** | Cloudflare Workers + SQLite-backed Durable Objects |
-| **Upstream data provider** | OilPriceAPI |
+| **Collection schedule** | Every 5 minutes via Cron Trigger (`*/5 * * * *`) |
+| **Market data provider** | [TickerLayer](https://tickerlayer.com) (`BRENTUSD` commodity snapshot — indicative, derived reference price) |
 | **Historical data** | Verified hourly observations and daily rollups |
 | **License** | MIT — see [`LICENSE`](LICENSE) |
-| **Release status** | Stable `v1.1.0`; see [GitHub Releases](https://github.com/Greenhawk5/HAWKLYX/releases/tag/v1.1.0) for published builds |
+| **Release version** | `1.5.0` (Build 3) — Git tag [`1.5.0`](https://github.com/Greenhawk5/HAWKLYX/tree/1.5.0) |
 
 ## ✦ Features
 
 | **📊 Market Snapshot widget** | **📈 Market Intelligence widget** |
 |:---|:---|
-| Compact home-screen quote card. | Larger quote-and-chart layout. |
-| Prominent Brent price and `USD / barrel` denomination. | Mini-chart rendered from available observations. |
-| Market status and data freshness. | Price-change metrics and market context. |
-| Observation timestamp and dedicated refresh control. | Historical chart and manual refresh action. |
-| Tap to open the app. | Uses recorded observations only — no generated chart points. |
+| Compact `3×2` home-screen quote card. | Larger `4×3` quote-and-chart layout. |
+| Prominent Brent price and `USD / barrel` denomination. | Mini-chart rendered from recorded observations only. |
+| Market status, freshness, and source timestamp. | Price-change metrics and market context. |
+| Cache-only manual refresh with 8-frame clockwise spin animation and checkmark feedback. | Cache-only manual refresh with local 15-second cooldown and failure preservation. |
+| Respects English (LTR) and Persian (RTL) selection automatically. | Respects English (LTR) and Persian (RTL) selection automatically. |
 
-| **🧭 Interactive market history** | **🎨 Market-aware visual language** |
+| **🧭 Interactive market history** | **🌐 Bilingual UI & RTL support** |
 |:---|:---|
-| Select `1D`, `1W`, `1M`, `6M`, or `1Y` ranges. | Emerald for positive movement. |
-| Inspect individual observations. | Ruby/red for negative movement. |
-| Review range summaries and high/low context. | Amber for a closed or paused market. |
-| Hourly observations and daily rollups for longer ranges. | Explicit freshness and error states. |
-| Partial-history indicators when a range is not fully populated. | Consistent colors across the app and widgets. |
+| Select `1D`, `1W`, `1M`, `6M`, or `1Y` ranges. | Full English (`en`, default) and Persian (`fa`) translations bundled locally. |
+| Inspect individual observations with horizontal scrubbing. | Explicit `English` / `فارسی` dropdown menu inside a unified Home action bar. |
+| Review range summaries and high/low context. | Native RTL layout direction switching with zero Activity recreation. |
+| Hourly observations and daily rollups for longer ranges. | Preserves scroll, navigation, chart range, and Latin numerals for market prices. |
+| Partial-history indicators when a range is not fully populated. | Market-aware emerald, red, and amber status palette across app and widgets. |
 
 ### Reliability by design
 
-- **Server-side provider credentials:** upstream API keys do not belong in the Android client.
-- **Coordinated upstream requests:** a Durable Object centralizes shared limits and helps prevent duplicate concurrent fetches.
-- **Request coalescing:** concurrent refreshes can share an in-flight provider request.
-- **Last-known-good preservation:** provider failures do not replace a valid quote with a fabricated value or zero.
-- **Sanity checks:** implausible quotes can be rejected instead of blindly displayed.
-- **Controlled refreshes:** shared request budgets and cooldowns help protect upstream allowances.
-- **Background collection:** scheduled Worker execution can collect observations independently of the Android app.
+- **Server-side provider credentials:** TickerLayer API keys remain encrypted in Cloudflare Worker Secrets and are never embedded in the Android client.
+- **Coordinated upstream requests:** a SQLite-backed Durable Object centralizes quota limits, request coalescing, and multi-key failover (`TICKERLAYER_API_KEY_1..5`).
+- **5-minute backend-first collection:** one scheduled Worker Cron cycle (`*/5 * * * *`) serves all connected Android devices; clients never call TickerLayer directly.
+- **Cache-only manual widget refresh:** tapping refresh on either widget fetches only the latest persisted backend quote (zero extra upstream calls, zero `?force=true`), with in-flight `Mutex` deduplication and a local 15-second cooldown.
+- **Monotonic timestamps & sanity checks:** epoch-millisecond source timestamps are kept separate from fetch/sync times; older or implausible quotes (`$10–$250/bbl`) cannot overwrite valid data.
+- **Last-known-good preservation:** provider or network failures preserve the last verified quote instead of fabricating values.
+- **Self-rescheduling Android sync:** `HawklyxSyncWorker` coordinates a single 5-minute `OneTimeWorkRequest` chain while respecting Android Doze and Battery Saver constraints.
 
 ---
 
@@ -97,37 +99,50 @@ Glanceable, low-overhead widgets engineered to deliver live Brent crude quotes a
 
 ---
 
-### Home Screen — Market Overview & History
+### Home Screen — Market Overview & History (English)
 
-The primary application interface provides immediate market awareness, background sync countdowns, interactive chart scrubbing, and contract specifications.
+The primary application interface features a unified dark action bar (language dropdown and About button with full-surface bounded ripple), immediate market awareness, 5-minute sync countdowns, interactive chart scrubbing, and contract specifications.
 
-| Live Spot & Edge Cadence | Interactive History & Specifications |
+| Live Spot & 5-Min Edge Cadence | Interactive History & Specifications |
 |:---:|:---:|
-| ![HAWKLYX Home Screen — Spot Price and Scheduled Edge Cadence](doc/screenshots/home1.jpg) | ![HAWKLYX Home Screen — Interactive Market History and Specifications](doc/screenshots/home2.jpg) |
-| **Live Spot & Edge Cadence**<br>Hero price card with real-time status, source observation timestamp (17:16:00), last edge sync time (17:30:54), manual refresh button, and next sync countdown timer. | **Interactive Charting & Specs**<br>Touch inspection with vertical crosshair, multi-timeframe range selection (`1D`, `1W`, `1M`, `6M`, `1Y`), high/low markers, and commodity contract specifications. |
+| ![HAWKLYX Home Screen — Spot Price and 5-Minute Scheduled Edge Cadence](doc/screenshots/home1.jpg) | ![HAWKLYX Home Screen — Interactive Market History and Specifications](doc/screenshots/home2.jpg) |
+| **Live Spot & Edge Cadence**<br>Unified `文A` / `i` action bar, hero Brent quote (`$90.42 USD / barrel`), `LIVE` badge, 24h delta (`+1.05%`), source observation (`01:25:16`), last edge sync (`01:25:17`), and 5-minute sync countdown (`03:27`). | **Interactive Charting & Specs**<br>Touch inspection with horizontal scrubbing, multi-timeframe range selection (`1D`, `1W`, `1M`, `6M`, `1Y`), range delta (`-$1.37 / -1.49%`), high/low bounds (`L: $82.80` / `H: $97.71`), and contract specifications. |
 
 ---
 
-### About Screen — Transparency & Architecture
+### Persian Localization & Native RTL Support
 
-Full architectural disclosure, refresh cadence policies, developer attribution, and build specifications.
+Switching to `فارسی` via the dropdown menu mirrors the entire application layout natively while preserving Latin numerals, market symbols, prices, and chart axis ordering.
 
-| Brand Identity & Philosophy | Refresh Policies & Specifications | Developer Links & System Specs |
+| Persian Home (RTL) | Persian History & Specs (RTL) | Persian About & Attribution (RTL) |
 |:---:|:---:|:---:|
-| ![HAWKLYX About — Purpose and Philosophy](doc/screenshots/about1.jpg) | ![HAWKLYX About — Refresh Cadence and Market Specifications](doc/screenshots/about2.jpg) | ![HAWKLYX About — Developer Links and System Specifications](doc/screenshots/about3.jpg) |
-| **Purpose & Philosophy**<br>Falcon brand mark and minimal precision design principles prioritizing the widget interface. | **Policies & Specifications**<br>Background schedules (15m), cooldown limits (3m), offline fallback, and Durable Object coordination. | **System & Developer Specs**<br>Creator portfolio, GitHub repository, versioning (`1.0 Build 1`), and Android SDK targets (API 26–37). |
+| ![HAWKLYX Persian Home Screen (RTL)](doc/screenshots/home-fa.jpg) | ![HAWKLYX Persian Market History and Specs (RTL)](doc/screenshots/history-fa.jpg) | ![HAWKLYX Persian About Screen and Attribution (RTL)](doc/screenshots/about-fa.jpg) |
+| **Home — RTL Layout**<br>Mirrored header action bar, Persian market status (`زنده`), preserved `$90.42 USD / barrel`, source/sync timestamps, and 5-minute countdown (`هر 5 دقیقه`). | **History — RTL & Bidi Precision**<br>Clean `-$1.37 (-1.49%) در بازه`, single-line `کمترین: $82.80` / `بیشترین: $97.71`, LTR time axis, and localized `مشخصات بازار`. | **About — Mirrored Cards**<br>RTL-mirrored `Portfolio`, `GitHub`, and `TickerLayer` attribution cards with preserved identifiers and `1.5.0 (Build 3)`. |
+
+---
+
+### About Screen — Transparency, Attribution & Architecture
+
+Full architectural disclosure, refresh cadence policies, developer links, `TickerLayer` attribution, and build specifications.
+
+| Brand Identity & Philosophy | Architecture & Refresh Policies | Developer Links & System Specs |
+|:---:|:---:|:---:|
+| ![HAWKLYX About — Purpose and Philosophy](doc/screenshots/about1.jpg) | ![HAWKLYX About — Architecture and Refresh Policies](doc/screenshots/about2.jpg) | ![HAWKLYX About — Developer Links, Specs, and TickerLayer Attribution](doc/screenshots/about3.jpg) |
+| **Purpose & Philosophy**<br>Matching rounded-rectangle back button, falcon brand mark, and minimal precision design principles prioritizing the widget interface. | **Edge Architecture & Policies**<br>Zero-trust client model, multi-account pool, price sanity bounds (`$10–$250/bbl`), Durable Object coordination, and 5-minute background cadence. | **System Specs & TickerLayer**<br>`Portfolio` and `GitHub` link cards, `1.5.0 (Build 3)` (`ir.alifaniani.hawklyx`), SDK specs, and clickable `TickerLayer` (`tickerlayer.com`) attribution card. |
 
 ---
 
 ## ✦ Architecture
 
 ```text
-┌──────────────────────┐
-│      OilPriceAPI     │
-│   Upstream quote     │
-└──────────┬───────────┘
-           │ Authenticated server-side request
-           ▼
+┌──────────────────────────────┐
+│          TickerLayer         │
+│  /commodities/snapshot/      │
+│          BRENTUSD            │
+└──────────────┬───────────────┘
+               │ Authenticated server-side request (x-api-key)
+               │ Cron Trigger: every 5 minutes (*/5 * * * *)
+               ▼
 ┌──────────────────────────────────────────┐
 │       HAWKLYX Cloudflare Worker           │
 │                                          │
@@ -135,35 +150,36 @@ Full architectural disclosure, refresh cadence policies, developer attribution, 
 │  │ Coordinator Durable Object          │  │
 │  │ SQLite-backed state                 │  │
 │  └────────────────────────────────────┘  │
-│  • Shared request budget                 │
-│  • Cooldown and request coalescing       │
-│  • Quote validation and cache            │
+│  • Multi-key pool & failover             │
+│  • Quota tracking & request coalescing   │
+│  • Epoch-ms timestamp & quote validation │
 │  • Hourly observations / daily rollups   │
 └───────────────────┬──────────────────────┘
-                    │ JSON API
+                    │ Cached JSON API
                     ▼
 ┌──────────────────────────────────────────┐
 │          HAWKLYX Android app             │
 │                                          │
-│  Compose UI · Historical chart            │
-│  Repository · Local last-good cache       │
-│  WorkManager · Two home-screen widgets    │
+│  Compose UI (EN LTR / FA RTL) · Chart    │
+│  Repository · Monotonic local cache      │
+│  5m OneTimeWorkRequest · 2 Widgets       │
+│  (cache-only animated manual refresh)    │
 └──────────────────────────────────────────┘
 ```
 
 ### Data flow
 
-1. The Worker requests a quote when cache state, market status, and request policy allow it.
-2. The coordinator validates the result and preserves the last known valid quote if an upstream request fails.
-3. Valid observations are recorded for historical charting; chart reads do not need to trigger extra upstream quote requests.
-4. The Android repository exposes data to the app and widgets, while local persistence can retain the last known quote for offline display.
-5. The UI communicates price movement and data freshness so cached data is not mistaken for a newly observed quote.
+1. The Cloudflare Worker Cron Trigger (`*/5 * * * *`) fetches `BRENTUSD` from TickerLayer using server-side Worker Secrets (`TICKERLAYER_API_KEY_1..5`).
+2. The coordinator validates price bounds and epoch-millisecond source timestamps, never overwriting a newer valid observation with an older or failed response.
+3. Valid observations are stored for historical charting; chart reads and widget refreshes never trigger extra upstream requests.
+4. The Android app and both widgets consume only the cached Worker API and retain the last valid quote locally during offline or failed syncs.
+5. Both English (LTR) and Persian (RTL) views display separate source observation and edge sync timestamps alongside market status indicators.
 
 ### Backend API
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v1/price/latest` | Latest available quote and freshness metadata |
+| `GET /api/v1/price/latest` | Latest cached quote and freshness metadata (public `?force=true` disabled) |
 | `GET /api/v1/price/history` | Historical observations for supported ranges |
 | `GET /health` | Sanitized operational health information |
 
@@ -204,9 +220,9 @@ HAWKLYX/
 │       │   │   ├── data/          # API, models, preferences, repository
 │       │   │   ├── domain/        # Market calendar and price calculations
 │       │   │   ├── ui/            # Screens, chart, components and theme
-│       │   │   ├── util/          # Time and formatting helpers
+│       │   │   ├── util/          # Time, formatting, and locale manager (EN/FA)
 │       │   │   └── widget/        # Providers, coordinator, renderer, worker
-│       │   └── res/               # Layouts, drawables, widget metadata
+│       │   └── res/               # Layouts, drawables, values & values-fa (RTL)
 │       └── test/                  # Android unit tests
 ├── backend/
 │   └── worker/
@@ -295,15 +311,18 @@ The configured `npm run build` performs a Wrangler dry-run build if that is how 
 
 HAWKLYX is designed to operate within constrained upstream API allowances.
 
-- **Shared daily request budget:** the coordinator enforces the configured global budget.
-- **Automated collection reserve:** part of the budget is reserved for scheduled market observations.
-- **Manual refresh cooldown:** repeated manual refreshes are rate-limited.
-- **Cache-aware requests:** cached data can be returned without contacting the provider.
-- **Historical reads:** chart history is served from stored observations and rollups rather than requiring a fresh upstream quote for every chart interaction.
-- **Market closure:** prices may remain unchanged while the market is closed; the UI communicates market state rather than implying movement.
-- **No fabricated history:** chart points represent stored observations only. Longer ranges may remain partial until sufficient history accumulates.
+- **Shared request budgets:** the coordinator enforces hourly, daily, and 30-day rolling allowances per key and globally.
+- **Automated collection reserve:** scheduled 5-minute Worker Cron collection (`288` requests/day theoretical) is prioritized from the global budget.
+- **Cache-only client refreshes:** manual widget refreshes fetch only cached Worker data with a local 15-second tap cooldown and never consume upstream TickerLayer credits.
+- **Historical reads:** chart history is served from stored observations and rollups without extra upstream calls.
+- **Indicative reference price:** TickerLayer's `BRENTUSD` commodity snapshot is an indicative, derived reference price and is not guaranteed to match official ICE settlement quotes.
+- **Market closure & no fabricated history:** unchanged quotes during market closures are preserved honestly; chart points represent stored observations only.
 
-The current backend policy has been documented as a maximum of **250 upstream requests per UTC day**, with **110 reserved for scheduled collection** and a **140-request ceiling for manual requests**. These are implementation settings, not a guarantee of provider availability. Verify the deployed Worker configuration before relying on production limits.
+The Worker configuration in [`backend/worker/wrangler.jsonc`](backend/worker/wrangler.jsonc) defines a **5-minute Cron schedule (`*/5 * * * *`)**, **300 upstream requests per UTC day** (**290** reserved for scheduled collection, **10** operator cap), **100 requests per hour per account**, and **3,000 requests per 30-day window**. Always verify deployed Worker settings before relying on production limits.
+
+### Attribution
+
+Market data is powered by [**TickerLayer**](https://tickerlayer.com). HAWKLYX displays an interactive `TickerLayer` attribution card inside the About screen's `SYSTEM SPECIFICATIONS` section in both English and Persian modes.
 
 ---
 
@@ -324,8 +343,9 @@ Please review [`SECURITY.md`](SECURITY.md) before reporting a vulnerability. Nev
 | Symptom | What to check |
 |---|---|
 | The quote appears unchanged | Check market status, observation timestamp, and freshness state. A closed market or cached response can legitimately preserve the same value. |
-| A widget does not update immediately | Check connectivity, WorkManager/background restrictions, and the widget's freshness indicator. Android may defer background work. |
-| Manual refresh does not trigger a provider request | The shared cooldown, cache, or global budget may be active. A refresh action does not guarantee a new upstream call. |
+| A widget does not update immediately | Check connectivity, Android Battery Saver / Doze restrictions, and the widget's freshness indicator. Android may defer background `OneTimeWorkRequest` execution. Use the widget's refresh icon to pull the latest cached backend quote immediately. |
+| Manual widget refresh does not call TickerLayer | This is intentional. The widget refresh button is strictly cache-only and reads the latest quote already collected by the 5-minute Worker Cron schedule. |
+| Switching languages does not recreate the screen | This is intentional. Language switching updates `LocalLayoutDirection` and localized resources live while preserving navigation, scroll position, and chart state. |
 | The chart marks a range as partial | The backend may not yet have accumulated observations for the full selected period. |
 | Worker tests fail | Run `npm ci` from `backend/worker/` and use a Node.js version compatible with the project. |
 | Android build cannot find SDK Platform 37 | Install the configured SDK platform through Android Studio's SDK Manager, then sync Gradle again. |
@@ -348,15 +368,15 @@ Please review [`SECURITY.md`](SECURITY.md) before reporting a vulnerability. Nev
 
 ---
 
-## ✦ Release status & Download
+## ✦ Release status
 
-HAWKLYX is released as stable `v1.1.0`. Published builds, release notes, and verified assets are available via GitHub Releases.
+HAWKLYX **`1.5.0`** (Android `versionCode` `3`) is tagged at [`1.5.0`](https://github.com/Greenhawk5/HAWKLYX/tree/1.5.0) on `main`. See [`CHANGELOG.md`](CHANGELOG.md) for the full release notes.
 
-### Download HAWKLYX v1.1.0
+### Links & Releases
 
-- **Direct APK Download**: [`HAWKLYX-v1.1.0.apk`](https://github.com/Greenhawk5/HAWKLYX/releases/download/v1.1.0/HAWKLYX-v1.1.0.apk)
-- **Release Page**: [HAWKLYX v1.1.0 Release](https://github.com/Greenhawk5/HAWKLYX/releases/tag/v1.1.0)
-- **All Releases**: [GitHub Releases](https://github.com/Greenhawk5/HAWKLYX/releases)
+- **Release Tag (`1.5.0`)**: [HAWKLYX `1.5.0` Source Tree](https://github.com/Greenhawk5/HAWKLYX/tree/1.5.0)
+- **Previously Published GitHub Releases**: [GitHub Releases](https://github.com/Greenhawk5/HAWKLYX/releases) (includes `v1.1.0` APK)
+- **Build Signed Release APK**: configure release signing properties in ignored `local.properties` or environment variables and run `.\gradlew.bat assembleRelease` (see [`REPOSITORY_HARDENING.md`](REPOSITORY_HARDENING.md)).
 - [CI runs](https://github.com/Greenhawk5/HAWKLYX/actions/workflows/ci.yml)
 - [Report a bug](https://github.com/Greenhawk5/HAWKLYX/issues/new)
 

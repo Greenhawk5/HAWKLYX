@@ -3,46 +3,38 @@ package ir.alifaniani.hawklyx.data.schedule
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
+import java.util.Locale
 
 /**
- * Deterministic schedule calculations aligned to UTC quarter-hour boundaries:
- * 00:00, 00:15, 00:30, 00:45 UTC.
+ * Deterministic schedule calculations aligned to UTC 5-minute boundaries:
+ * 00:00, 00:05, 00:10, ..., 00:55 UTC.
  *
  * Provides target epoch timestamps and countdown formatting independent of
  * local device time zones and daylight-saving shifts.
  */
 object UtcRefreshSchedule {
 
+    const val CADENCE_INTERVAL_MINUTES = 5
+
     /**
-     * Calculates the exact epoch millisecond timestamp of the next UTC quarter-hour boundary.
-     * If the current time is exactly on a boundary, the next boundary 15 minutes ahead is returned.
+     * Calculates the exact epoch millisecond timestamp of the next UTC 5-minute boundary.
+     * If the current time is exactly on a boundary, the next boundary 5 minutes ahead is returned.
      */
     fun calculateNextCadenceEpochMs(nowMs: Long): Long {
         val instant = Instant.ofEpochMilli(nowMs)
         val utcZoned = instant.atZone(ZoneOffset.UTC)
         val minute = utcZoned.minute
-        val second = utcZoned.second
-        val nano = utcZoned.nano
+        val nextMinute = ((minute / CADENCE_INTERVAL_MINUTES) + 1) * CADENCE_INTERVAL_MINUTES
 
-        val isExactlyOnBoundary = (minute % 15 == 0) && second == 0 && nano == 0
-
-        val nextQuarterMinute = when {
-            isExactlyOnBoundary -> (minute + 15)
-            minute < 15 -> 15
-            minute < 30 -> 30
-            minute < 45 -> 45
-            else -> 60
-        }
-
-        return if (nextQuarterMinute >= 60) {
+        return if (nextMinute >= 60) {
             val nextHour = utcZoned.plusHours(1)
-            nextHour.withMinute(nextQuarterMinute - 60)
+            nextHour.withMinute(nextMinute - 60)
                 .withSecond(0)
                 .withNano(0)
                 .toInstant()
                 .toEpochMilli()
         } else {
-            utcZoned.withMinute(nextQuarterMinute)
+            utcZoned.withMinute(nextMinute)
                 .withSecond(0)
                 .withNano(0)
                 .toInstant()
@@ -51,7 +43,7 @@ object UtcRefreshSchedule {
     }
 
     /**
-     * Returns the remaining whole seconds until the next UTC quarter-hour cadence.
+     * Returns the remaining whole seconds until the next UTC 5-minute cadence.
      */
     fun getRemainingSeconds(nowMs: Long): Int {
         val nextBoundaryMs = calculateNextCadenceEpochMs(nowMs)
@@ -60,12 +52,12 @@ object UtcRefreshSchedule {
     }
 
     /**
-     * Formats seconds into a standardized mm:ss display (e.g. 14:59).
+     * Formats seconds into a standardized mm:ss display (e.g. 04:59).
      */
     fun formatRemaining(totalSeconds: Int): String {
         val s = totalSeconds.coerceAtLeast(0)
         val m = s / 60
         val remainingSec = s % 60
-        return "%02d:%02d".format(m, remainingSec)
+        return String.format(Locale.US, "%02d:%02d", m, remainingSec)
     }
 }

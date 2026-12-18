@@ -51,7 +51,8 @@
                 android:ellipsize="end"
                 android:letterSpacing="0.04"
                 android:maxLines="1"
-                android:text="BRENT CRUDE INTELLIGENCE"
+                android:text="@string/instrument_brent_intelligence"
+                android:textAlignment="viewStart"
                 android:textColor="@color/hawklyx_text_primary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -83,27 +84,36 @@
         android:gravity="bottom"
         android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_price"
+        <LinearLayout
+            android:id="@+id/widget_price_unit_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFeatureSettings="tnum"
-            android:includeFontPadding="false"
-            android:text="--.--"
-            android:textColor="@color/hawklyx_emerald"
-            android:textSize="30sp"
-            android:textStyle="bold" />
+            android:gravity="bottom"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_unit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_marginBottom="3dp"
-            android:letterSpacing="0.02"
-            android:text="@string/unit_usd_bbl"
-            android:textColor="@color/hawklyx_text_secondary"
-            android:textSize="11sp" />
+            <TextView
+                android:id="@+id/widget_price"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFeatureSettings="tnum"
+                android:includeFontPadding="false"
+                android:text="--.--"
+                android:textColor="@color/hawklyx_emerald"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_unit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginBottom="3dp"
+                android:letterSpacing="0.02"
+                android:text="@string/unit_usd_bbl"
+                android:textColor="@color/hawklyx_text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <FrameLayout
             android:layout_width="0dp"
@@ -117,6 +127,7 @@
             android:layout_marginBottom="2dp"
             android:background="@drawable/hawklyx_card_surface"
             android:gravity="center"
+            android:layoutDirection="ltr"
             android:paddingStart="7dp"
             android:paddingTop="3dp"
             android:paddingEnd="7dp"
@@ -129,7 +140,7 @@
                 android:ellipsize="end"
                 android:letterSpacing="0.04"
                 android:maxLines="1"
-                android:text="7D TREND"
+                android:text="@string/history_range_7d_label"
                 android:textColor="@color/hawklyx_text_secondary"
                 android:textSize="10sp"
                 android:textStyle="bold" />
@@ -207,7 +218,8 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Awaiting first sync"
+                android:text="@string/msg_awaiting_first_sync"
+                android:textAlignment="viewStart"
                 android:textColor="@color/hawklyx_text_muted"
                 android:textSize="10sp" />
 
@@ -218,7 +230,8 @@
                 android:layout_marginTop="1dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="7-Day Authentic Market Trend"
+                android:text="@string/history_range_7d_label"
+                android:textAlignment="viewStart"
                 android:textColor="@color/hawklyx_text_muted"
                 android:textSize="9sp" />
         </LinearLayout>

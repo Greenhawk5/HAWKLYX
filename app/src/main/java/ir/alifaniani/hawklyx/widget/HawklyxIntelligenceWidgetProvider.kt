@@ -23,12 +23,14 @@ import ir.alifaniani.hawklyx.domain.PriceChange24h
 import ir.alifaniani.hawklyx.domain.PriceChangeCalculator
 import ir.alifaniani.hawklyx.domain.PriceDirection
 import ir.alifaniani.hawklyx.domain.SessionPriceCalculator
+import ir.alifaniani.hawklyx.util.HawklyxLocaleManager
 import ir.alifaniani.hawklyx.util.HawklyxTimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.util.Locale
 
 /**
  * Android Home-Screen Widget Provider for HAWKLYX Market Intelligence.
@@ -37,10 +39,15 @@ import java.time.Instant
  * Guarantees:
  * - Uses strictly authentic edge historical data.
  * - Never synthesizes imaginary price curves or placeholder lines.
- * - Zero direct upstream OilPriceAPI requests.
- * - Coordinated with the single shared WorkManager periodic sync and 3-minute cooldown.
+ * - Zero direct upstream provider requests.
+ * - Coordinated with the single shared WorkManager automatic sync chain.
  */
 class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        HawklyxSyncWorker.scheduleSync(context)
+    }
 
     override fun onUpdate(
         context: Context,
@@ -64,14 +71,8 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        // Asynchronously check if 7D history cache is stale (> 30 minutes) or empty
-        val now = System.currentTimeMillis()
-        val cachedTime = prefs.getCachedHistoryTimeMs()
-        if (historyResponse == null || (now - cachedTime > 1_800_000L)) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                HawklyxRepository.getInstance(context).loadHistory(HistoryRange.ONE_WEEK, forceRefresh = false)
-            }
-        }
+        // Ensure the single shared background sync worker is scheduled
+        HawklyxSyncWorker.scheduleSync(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -89,7 +90,11 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
         const val REQUEST_CODE_OPEN_INTELLIGENCE = 1002
         const val REQUEST_CODE_REFRESH_INTELLIGENCE_BASE = 3000
 
-        fun notifyDataChanged(context: Context) {
+        fun notifyDataChanged(
+            context: Context,
+            statusMessageOverride: String? = null,
+            refreshIconRes: Int = R.drawable.ic_refresh
+        ) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             val thisWidget = ComponentName(context, HawklyxIntelligenceWidgetProvider::class.java)
             val appWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
@@ -107,13 +112,19 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
                         observation,
                         status,
                         historyResponse,
-                        isRefreshing = false
+                        isRefreshing = false,
+                        statusMessageOverride = statusMessageOverride,
+                        refreshIconRes = refreshIconRes
                     )
                 }
             }
         }
 
-        fun updateRefreshingState(context: Context, isRefreshing: Boolean) {
+        fun updateRefreshingState(
+            context: Context,
+            isRefreshing: Boolean,
+            refreshIconRes: Int = if (isRefreshing) R.drawable.ic_refresh_spin_000 else R.drawable.ic_refresh
+        ) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             val thisWidget = ComponentName(context, HawklyxIntelligenceWidgetProvider::class.java)
             val appWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
@@ -131,29 +142,36 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
                         observation,
                         status,
                         historyResponse,
-                        isRefreshing = isRefreshing
+                        isRefreshing = isRefreshing,
+                        refreshIconRes = refreshIconRes
                     )
                 }
             }
         }
 
-        fun showCooldown(context: Context, remainingSeconds: Int) {
+        /**
+         * Lightweight RemoteViews partial update for animation frames and checkmark restoration.
+         * Avoids re-sending the full layout and chart bitmap on every frame.
+         */
+        fun updateRefreshIcon(context: Context, iconRes: Int, enabled: Boolean? = null) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             val thisWidget = ComponentName(context, HawklyxIntelligenceWidgetProvider::class.java)
             val appWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
             if (appWidgetIds.isNotEmpty()) {
-                val prefs = HawklyxPreferences(context)
-                val observation = prefs.getLastObservation()
-                val historyResponse = prefs.getCachedHistoryResponse(HistoryRange.ONE_WEEK)
-
+                val views = RemoteViews(context.packageName, R.layout.hawklyx_intelligence_widget_layout)
+                views.setImageViewResource(R.id.widget_btn_refresh, iconRes)
+                views.setInt(R.id.widget_btn_refresh, "setImageAlpha", 255)
+                if (enabled != null) {
+                    views.setBoolean(R.id.widget_btn_refresh, "setEnabled", enabled)
+                }
                 for (id in appWidgetIds) {
-                    val views = RemoteViews(context.packageName, R.layout.hawklyx_intelligence_widget_layout)
-                    setupClickIntents(context, views, id)
-                    bindWidgetContent(context, views, observation, prefs.getLastStatus(), historyResponse, isRefreshing = false)
-                    views.setTextViewText(R.id.widget_status_msg, "Cooldown (${remainingSeconds}s)")
-                    appWidgetManager.updateAppWidget(id, views)
+                    appWidgetManager.partiallyUpdateAppWidget(id, views)
                 }
             }
+        }
+
+        fun showCooldown(context: Context, message: String) {
+            notifyDataChanged(context, statusMessageOverride = message)
         }
 
         internal fun updateWidget(
@@ -163,15 +181,23 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
             observation: BrentPriceObservation?,
             status: DataFreshnessStatus,
             historyResponse: HistoryResponseModel?,
-            isRefreshing: Boolean
+            isRefreshing: Boolean,
+            statusMessageOverride: String? = null,
+            refreshIconRes: Int = if (isRefreshing) R.drawable.ic_refresh_spin_000 else R.drawable.ic_refresh
         ) {
             val views = RemoteViews(context.packageName, R.layout.hawklyx_intelligence_widget_layout)
-            setupClickIntents(context, views, appWidgetId)
-            bindWidgetContent(context, views, observation, status, historyResponse, isRefreshing)
+            setupClickIntents(context, views, appWidgetId, isRefreshing, refreshIconRes)
+            bindWidgetContent(context, views, observation, status, historyResponse, isRefreshing, statusMessageOverride)
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun setupClickIntents(context: Context, views: RemoteViews, appWidgetId: Int) {
+        private fun setupClickIntents(
+            context: Context,
+            views: RemoteViews,
+            appWidgetId: Int,
+            isRefreshing: Boolean = false,
+            refreshIconRes: Int = R.drawable.ic_refresh
+        ) {
             // Main widget body click -> Launch MainActivity with explicit action and unique request code
             val mainIntent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_OPEN_FROM_WIDGET
@@ -185,7 +211,7 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, mainPendingIntent)
 
-            // Refresh action click -> Broadcast ACTION_REFRESH with distinct request code
+            // Cache-only refresh button click -> Broadcast ACTION_REFRESH with distinct request code
             val refreshIntent = Intent(context, HawklyxIntelligenceWidgetProvider::class.java).apply {
                 action = ACTION_REFRESH
             }
@@ -196,6 +222,13 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.widget_btn_refresh, refreshPendingIntent)
+            views.setImageViewResource(R.id.widget_btn_refresh, refreshIconRes)
+            views.setContentDescription(
+                R.id.widget_btn_refresh,
+                HawklyxLocaleManager.getString(context, R.string.tap_to_refresh)
+            )
+            views.setBoolean(R.id.widget_btn_refresh, "setEnabled", !isRefreshing)
+            views.setInt(R.id.widget_btn_refresh, "setImageAlpha", 255)
         }
 
         private fun bindWidgetContent(
@@ -204,8 +237,24 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
             observation: BrentPriceObservation?,
             status: DataFreshnessStatus,
             historyResponse: HistoryResponseModel?,
-            isRefreshing: Boolean
+            isRefreshing: Boolean,
+            statusMessageOverride: String? = null
         ) {
+            val language = HawklyxLocaleManager.getSelectedLanguage(context)
+            val res = HawklyxLocaleManager.localizedContext(context, language).resources
+            views.setInt(
+                R.id.widget_root,
+                "setLayoutDirection",
+                if (language.isRtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            )
+            views.setInt(R.id.widget_price_unit_group, "setLayoutDirection", View.LAYOUT_DIRECTION_LTR)
+            views.setInt(R.id.widget_trend_container, "setLayoutDirection", View.LAYOUT_DIRECTION_LTR)
+            views.setTextViewText(R.id.widget_title, res.getString(R.string.instrument_brent_intelligence))
+            views.setContentDescription(
+                R.id.widget_chart_image,
+                res.getString(R.string.widget_intelligence_description)
+            )
+
             val prefs = HawklyxPreferences(context)
             val isMarketOpenPref = prefs.isMarketOpen()
             val currentTs = if (observation != null && observation.asOf.isNotBlank()) {
@@ -244,21 +293,28 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_price, observation.formatted)
                 views.setTextColor(R.id.widget_price, ContextCompat.getColor(context, theme.priceColorRes))
                 views.setTextViewText(R.id.widget_unit, observation.unit)
-                val formattedTime = formatObservationTime(observation.asOf)
-                views.setTextViewText(R.id.widget_updated, "Observed: $formattedTime")
+                val formattedTime = formatObservationTime(observation.asOf, res.getString(R.string.widget_recently))
+                views.setTextViewText(R.id.widget_updated, res.getString(R.string.widget_observed_time, formattedTime))
             } else {
                 views.setTextViewText(R.id.widget_price, "--.--")
                 views.setTextColor(R.id.widget_price, ContextCompat.getColor(context, theme.priceColorRes))
-                views.setTextViewText(R.id.widget_unit, context.getString(R.string.unit_usd_bbl))
-                views.setTextViewText(R.id.widget_updated, "Awaiting first sync")
+                views.setTextViewText(R.id.widget_unit, res.getString(R.string.unit_usd_bbl))
+                views.setTextViewText(R.id.widget_updated, res.getString(R.string.msg_awaiting_first_sync))
             }
 
             // 2. Trend Metrics pill (from history summary if available)
             val summary = historyResponse?.summary
             if (summary != null) {
                 val prefix = if (summary.changeAbsolute > 0) "+" else ""
-                val trendText = "7D: ${prefix}${"%.2f".format(summary.changeAbsolute)} (${prefix}${"%.2f".format(summary.changePercent)}%)"
-                views.setTextViewText(R.id.widget_change, trendText)
+                val metrics = String.format(
+                    Locale.US,
+                    "%s%.2f (%s%.2f%%)",
+                    prefix,
+                    summary.changeAbsolute,
+                    prefix,
+                    summary.changePercent
+                )
+                views.setTextViewText(R.id.widget_change, res.getString(R.string.history_range_7d_summary, metrics))
                 val trendColor = if (summary.changeAbsolute >= 0) {
                     ContextCompat.getColor(context, R.color.hawklyx_emerald)
                 } else {
@@ -266,12 +322,12 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
                 }
                 views.setTextColor(R.id.widget_change, trendColor)
             } else {
-                views.setTextViewText(R.id.widget_change, "7D TREND")
+                views.setTextViewText(R.id.widget_change, res.getString(R.string.history_range_7d_label))
                 views.setTextColor(R.id.widget_change, ContextCompat.getColor(context, R.color.hawklyx_text_secondary))
             }
 
             // 3. Status Badge with dynamic semantic background & text color
-            views.setTextViewText(R.id.widget_status_badge, theme.badgeText)
+            views.setTextViewText(R.id.widget_status_badge, res.getString(theme.badgeTextRes))
             views.setTextColor(R.id.widget_status_badge, ContextCompat.getColor(context, theme.badgeTextColorRes))
             views.setInt(R.id.widget_status_badge, "setBackgroundResource", theme.badgeBgRes)
 
@@ -286,10 +342,13 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
             }
 
             // 4. Status Message with 24h change context if available
-            val finalStatusMsg = if (priceChange.isAvailable) {
-                "24h: ${priceChange.formattedWithArrow} • ${theme.statusMessage}"
-            } else {
-                theme.statusMessage
+            val localizedThemeMsg = res.getString(theme.statusMessageRes)
+            val finalStatusMsg = when {
+                statusMessageOverride != null -> statusMessageOverride
+                theme.isRefreshing -> localizedThemeMsg
+                priceChange.isAvailable ->
+                    res.getString(R.string.label_24h_context, priceChange.formattedWithArrow, localizedThemeMsg)
+                else -> localizedThemeMsg
             }
             views.setTextViewText(R.id.widget_status_msg, finalStatusMsg)
 
@@ -314,27 +373,27 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
                 } else {
                     showEmptyChartState(
                         views,
-                        context.getString(R.string.history_accumulating),
-                        context.getString(R.string.history_empty_note)
+                        res.getString(R.string.history_accumulating),
+                        res.getString(R.string.history_empty_note)
                     )
                 }
             } else if (isRefreshing) {
                 showEmptyChartState(
                     views,
-                    context.getString(R.string.history_loading),
-                    "Retrieving 7-day hourly market history..."
+                    res.getString(R.string.history_loading),
+                    res.getString(R.string.history_loading_7d)
                 )
             } else if (points.size == 1) {
                 showEmptyChartState(
                     views,
-                    context.getString(R.string.history_accumulating),
-                    "1 of 2 observations recorded • Trend curve requires 2 points"
+                    res.getString(R.string.history_accumulating),
+                    res.getString(R.string.history_one_point_note)
                 )
             } else {
                 showEmptyChartState(
                     views,
-                    context.getString(R.string.history_no_data),
-                    "Awaiting historical observations from edge service"
+                    res.getString(R.string.history_no_data),
+                    res.getString(R.string.history_no_data_note)
                 )
             }
         }
@@ -346,8 +405,8 @@ class HawklyxIntelligenceWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_chart_empty_subtitle, subtitle)
         }
 
-        private fun formatObservationTime(asOfIso: String): String {
-            if (asOfIso.isBlank()) return "Recently"
+        private fun formatObservationTime(asOfIso: String, recentlyFallback: String): String {
+            if (asOfIso.isBlank()) return recentlyFallback
             return HawklyxTimeUtils.formatIsoToShortTime(asOfIso)
         }
     }

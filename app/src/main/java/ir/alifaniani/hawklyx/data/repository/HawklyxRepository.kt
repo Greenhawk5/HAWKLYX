@@ -225,53 +225,41 @@ class HawklyxRepository(
 
     /**
      * Automatic synchronization on application launch or background schedule.
-     * Uses non-forced mode (force = false) to leverage cached quotes if fresh.
-     * Does NOT mark isRefreshing = true, does NOT trigger manual refresh feedback,
-     * and does NOT consume user refresh quota/cooldown.
+     * Always consumes the backend's shared cached price without forced upstream refreshes.
      */
     suspend fun synchronizeOnLaunch(): PriceUiState {
-        return refreshPrice(force = false)
+        return refreshPrice()
     }
 
     /**
-     * Synchronizes the latest price observation from the edge service.
-     * Enforces the 3-minute cooldown on manual forced refreshes and deduplicates concurrent calls.
-     *
-     * Invariants:
-     * - Only user-initiated manual refreshes (force = true) set isRefreshing = true.
-     * - Automatic/background sync (force = false) performs silent updates without manual UI lock.
+     * Synchronizes the latest cached price observation from the HAWKLYX edge service.
+     * Deduplicates concurrent calls, suppresses redundant polls inside the spacing window,
+     * never overwrites a newer valid observation with an older response,
+     * and notifies all active home-screen widgets upon completion.
      */
-    suspend fun refreshPrice(force: Boolean = false): PriceUiState {
+    suspend fun refreshPrice(minSpacingMs: Long = MIN_FETCH_SPACING_MS): PriceUiState {
         return withContext(ioDispatcher) {
             refreshMutex.withLock {
                 val now = System.currentTimeMillis()
-                val nextAllowed = preferences.getNextRefreshAllowedTimeMs()
+                val lastObsBefore = preferences.getLastObservation()
+                val lastFetchBefore = preferences.getLastFetchTimeMs()
 
-                // Check manual refresh cooldown
-                if (force && now < nextAllowed) {
-                    val remainingSec = ((nextAllowed - now) / 1000).toInt().coerceAtLeast(1)
+                // Avoid unnecessary duplicate requests when a valid quote was just synced
+                if (lastObsBefore != null && lastFetchBefore > 0L && (now - lastFetchBefore) in 0L until minSpacingMs) {
+                    val nextCadence = UtcRefreshSchedule.calculateNextCadenceEpochMs(now)
+                    val cadenceSec = UtcRefreshSchedule.getRemainingSeconds(now)
                     _uiState.update { current ->
                         current.copy(
-                            message = "Refresh cooldown active (${remainingSec}s remaining). Showing latest available price.",
-                            cooldownRemainingSeconds = remainingSec,
-                            isRefreshing = false
+                            observation = lastObsBefore,
+                            nextScheduledCadenceTimeMs = nextCadence,
+                            cadenceRemainingSeconds = cadenceSec
                         )
                     }
+                    HawklyxWidgetCoordinator.notifyAllWidgets(context)
                     return@withContext _uiState.value
                 }
 
-                // Reflect refreshing state ONLY for manual user-initiated refresh
-                if (force) {
-                    _uiState.update { current ->
-                        current.copy(
-                            isRefreshing = true,
-                            message = "Retrieving Brent crude price from edge service..."
-                        )
-                    }
-                    HawklyxWidgetCoordinator.updateRefreshingState(context, isRefreshing = true)
-                }
-
-                val result = apiClient.fetchLatestPrice(force)
+                val result = apiClient.fetchLatestPrice()
                 result.fold(
                     onSuccess = { networkResponse ->
                         val obs = networkResponse.observation
@@ -284,16 +272,23 @@ class HawklyxRepository(
                         val isMarketOpen = networkResponse.marketState?.isOpen ?: (status != DataFreshnessStatus.MARKET_CLOSED)
 
                         if (obs != null) {
-                            preferences.saveObservation(obs, status, nextTime, isMarketOpen)
+                            val saved = preferences.saveObservation(obs, status, nextTime, isMarketOpen)
+                            val effectiveObs = if (saved) obs else (preferences.getLastObservation() ?: obs)
+                            val effectiveStatus = if (saved) status else DataFreshnessStatus.STALE
+                            val effectiveMessage = if (saved) {
+                                networkResponse.message.ifBlank { "Price updated successfully" }
+                            } else {
+                                "Received older source timestamp. Preserving newer valid price."
+                            }
                             val updatedHistory = preferences.getHistoricalPoints()
-                            val priceChange = computePriceChange(obs, updatedHistory, now)
-                            val sessionPrice = computeSessionPriceState(obs, updatedHistory, status, networkResponse.marketState, now)
+                            val priceChange = computePriceChange(effectiveObs, updatedHistory, now)
+                            val sessionPrice = computeSessionPriceState(effectiveObs, updatedHistory, effectiveStatus, networkResponse.marketState, now)
 
                             _uiState.update {
                                 PriceUiState(
-                                    observation = obs,
-                                    status = status,
-                                    message = networkResponse.message.ifBlank { "Price updated successfully" },
+                                    observation = effectiveObs,
+                                    status = effectiveStatus,
+                                    message = effectiveMessage,
                                     isRefreshing = false,
                                     nextRefreshAllowedTimeMs = nextTime,
                                     cooldownRemainingSeconds = cooldownSec,
@@ -301,7 +296,7 @@ class HawklyxRepository(
                                     cadenceRemainingSeconds = cadenceSec,
                                     history = updatedHistory,
                                     lastSyncAttemptTimeMs = now,
-                                    lastSyncSuccess = true,
+                                    lastSyncSuccess = saved,
                                     marketState = networkResponse.marketState,
                                     priceChange24h = priceChange,
                                     sessionPriceState = sessionPrice
@@ -375,7 +370,7 @@ class HawklyxRepository(
                 )
 
                 if (HawklyxWidgetCoordinator.hasIntelligenceWidgets(context)) {
-                    loadHistory(HistoryRange.ONE_WEEK, forceRefresh = force)
+                    loadHistory(HistoryRange.ONE_WEEK, forceRefresh = false)
                 }
                 HawklyxWidgetCoordinator.notifyAllWidgets(context)
                 _uiState.value
@@ -490,6 +485,7 @@ class HawklyxRepository(
     }
 
     companion object {
+        const val MIN_FETCH_SPACING_MS = 60_000L // Prevent redundant back-to-back requests
         const val HISTORY_CACHE_TTL_MS = 300_000L // 5 minutes in-memory TTL
         @Volatile
         private var instance: HawklyxRepository? = null

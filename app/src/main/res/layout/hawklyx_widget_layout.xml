@@ -51,7 +51,8 @@
                 android:ellipsize="end"
                 android:letterSpacing="0.04"
                 android:maxLines="1"
-                android:text="BRENT CRUDE SPOT"
+                android:text="@string/instrument_brent_spot"
+                android:textAlignment="viewStart"
                 android:textColor="@color/hawklyx_text_primary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -87,9 +88,11 @@
 
         <!-- Left: Dominant Tabular Price & Sub-unit prioritized with intrinsic wrap_content -->
         <LinearLayout
+            android:id="@+id/widget_price_unit_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="bottom"
+            android:layoutDirection="ltr"
             android:orientation="horizontal">
 
             <TextView
@@ -166,7 +169,8 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Awaiting first sync"
+                android:text="@string/msg_awaiting_first_sync"
+                android:textAlignment="viewStart"
                 android:textColor="@color/hawklyx_text_muted"
                 android:textSize="10sp" />
 
@@ -177,7 +181,8 @@
                 android:layout_marginTop="1dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Live energy quote • 15m cadence"
+                android:text="@string/msg_live_quote_5m"
+                android:textAlignment="viewStart"
                 android:textColor="@color/hawklyx_text_muted"
                 android:textSize="9sp" />
         </LinearLayout>

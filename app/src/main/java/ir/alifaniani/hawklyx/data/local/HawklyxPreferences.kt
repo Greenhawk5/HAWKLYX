@@ -12,6 +12,9 @@ import ir.alifaniani.hawklyx.data.model.HistorySummaryModel
 import org.json.JSONArray
 import org.json.JSONObject
 
+import java.time.Instant
+import java.util.Locale
+
 /**
  * Robust local persistence for the last-known-good price observation and genuine historical points.
  * Ensures the app and home-screen widget immediately display valid data
@@ -24,12 +27,26 @@ class HawklyxPreferences(context: Context) {
         Context.MODE_PRIVATE
     )
 
+    /**
+     * Persists a validated price observation.
+     * Refuses to overwrite a newer stored observation (strictly newer `asOf`) with an older response.
+     * Returns true if stored, false if skipped because an observation with a newer source timestamp exists.
+     */
     fun saveObservation(
         observation: BrentPriceObservation,
         status: DataFreshnessStatus,
         nextRefreshAllowedTimeMs: Long,
         isMarketOpen: Boolean = true
-    ) {
+    ): Boolean {
+        val existingAsOf = prefs.getString(KEY_AS_OF, null)
+        if (!existingAsOf.isNullOrBlank() && observation.asOf.isNotBlank()) {
+            val existingMs = parseIsoSafe(existingAsOf)
+            val incomingMs = parseIsoSafe(observation.asOf)
+            if (existingMs > 0L && incomingMs > 0L && incomingMs < existingMs) {
+                return false
+            }
+        }
+
         val now = System.currentTimeMillis()
         prefs.edit().apply {
             putString(KEY_CODE, observation.code)
@@ -45,6 +62,21 @@ class HawklyxPreferences(context: Context) {
             putBoolean(KEY_IS_STALE, observation.isStale)
             putBoolean(KEY_IS_SYNTHETIC, observation.isSynthetic)
             putString(KEY_SOURCE, observation.source)
+            if (observation.previousClose != null && observation.previousClose.isFinite()) {
+                putFloat(KEY_PREVIOUS_CLOSE, observation.previousClose.toFloat())
+            } else {
+                remove(KEY_PREVIOUS_CLOSE)
+            }
+            if (observation.change24h != null && observation.change24h.isFinite()) {
+                putFloat(KEY_CHANGE_24H, observation.change24h.toFloat())
+            } else {
+                remove(KEY_CHANGE_24H)
+            }
+            if (observation.change24hPercent != null && observation.change24hPercent.isFinite()) {
+                putFloat(KEY_CHANGE_24H_PERCENT, observation.change24hPercent.toFloat())
+            } else {
+                remove(KEY_CHANGE_24H_PERCENT)
+            }
             putString(KEY_STATUS, status.name)
             putBoolean(KEY_MARKET_OPEN, isMarketOpen)
             putLong(KEY_NEXT_REFRESH_ALLOWED, nextRefreshAllowedTimeMs)
@@ -61,6 +93,15 @@ class HawklyxPreferences(context: Context) {
                 asOfIso = observation.asOf
             )
         )
+        return true
+    }
+
+    private fun parseIsoSafe(iso: String): Long {
+        return try {
+            Instant.parse(iso).toEpochMilli()
+        } catch (_: Exception) {
+            0L
+        }
     }
 
     fun saveStatusOnly(
@@ -89,14 +130,17 @@ class HawklyxPreferences(context: Context) {
             price = price,
             currency = prefs.getString(KEY_CURRENCY, "USD") ?: "USD",
             unit = prefs.getString(KEY_UNIT, "USD / barrel") ?: "USD / barrel",
-            formatted = prefs.getString(KEY_FORMATTED, "$%.2f".format(price)) ?: "$%.2f".format(price),
+            formatted = prefs.getString(KEY_FORMATTED, String.format(Locale.US, "$%.2f", price)) ?: String.format(Locale.US, "$%.2f", price),
             asOf = prefs.getString(KEY_AS_OF, "") ?: "",
             collectedAt = prefs.getString(KEY_COLLECTED_AT, null),
             createdAt = prefs.getString(KEY_CREATED_AT, null),
             fetchedAt = prefs.getString(KEY_FETCHED_AT, "") ?: "",
             isStale = prefs.getBoolean(KEY_IS_STALE, false),
             isSynthetic = prefs.getBoolean(KEY_IS_SYNTHETIC, false),
-            source = prefs.getString(KEY_SOURCE, "OilPriceAPI") ?: "OilPriceAPI"
+            source = prefs.getString(KEY_SOURCE, "Market Data") ?: "Market Data",
+            previousClose = if (prefs.contains(KEY_PREVIOUS_CLOSE)) prefs.getFloat(KEY_PREVIOUS_CLOSE, 0f).toDouble() else null,
+            change24h = if (prefs.contains(KEY_CHANGE_24H)) prefs.getFloat(KEY_CHANGE_24H, 0f).toDouble() else null,
+            change24hPercent = if (prefs.contains(KEY_CHANGE_24H_PERCENT)) prefs.getFloat(KEY_CHANGE_24H_PERCENT, 0f).toDouble() else null
         )
     }
 
@@ -121,6 +165,22 @@ class HawklyxPreferences(context: Context) {
 
     fun getLastFetchTimeMs(): Long {
         return prefs.getLong(KEY_LAST_FETCH_TIME, 0L)
+    }
+
+    fun getLastWidgetManualRefreshTimeMs(): Long {
+        return prefs.getLong(KEY_WIDGET_LAST_MANUAL_REFRESH, 0L)
+    }
+
+    fun saveLastWidgetManualRefreshTimeMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_WIDGET_LAST_MANUAL_REFRESH, timestampMs).apply()
+    }
+
+    fun getAppLanguage(): String {
+        return prefs.getString(KEY_APP_LANGUAGE, "en") ?: "en"
+    }
+
+    fun saveAppLanguage(languageCode: String) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, languageCode).apply()
     }
 
     fun getHistoricalPoints(): List<HistoricalObservationPoint> {
@@ -361,11 +421,16 @@ class HawklyxPreferences(context: Context) {
         private const val KEY_MARKET_OPEN = "market_is_open"
         private const val KEY_NEXT_REFRESH_ALLOWED = "next_refresh_allowed"
         private const val KEY_LAST_FETCH_TIME = "last_fetch_time"
+        private const val KEY_WIDGET_LAST_MANUAL_REFRESH = "widget_last_manual_refresh_ms"
+        private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_HISTORY = "history_json"
         private const val KEY_CACHED_HISTORY_JSON = "cached_history_json"
         private const val KEY_CACHED_HISTORY_TIME = "cached_history_time"
         private const val KEY_SESSION_ID = "session_id"
         private const val KEY_SESSION_REFERENCE_PRICE = "session_reference_price"
         private const val KEY_SESSION_REFERENCE_TIMESTAMP = "session_reference_timestamp"
+        private const val KEY_PREVIOUS_CLOSE = "previous_close"
+        private const val KEY_CHANGE_24H = "change_24h"
+        private const val KEY_CHANGE_24H_PERCENT = "change_24h_percent"
     }
 }

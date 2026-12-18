@@ -19,8 +19,8 @@ describe("HawklyxCoordinator Durable Object", () => {
 
     storageEngine = new MockSqlStorageEngine();
     mockEnv = {
-      OILPRICEAPI_KEY_1: "key_alpha",
-      OILPRICEAPI_KEY_2: "key_beta",
+      TICKERLAYER_API_KEY_1: "key_alpha",
+      TICKERLAYER_API_KEY_2: "key_beta",
       DEFAULT_UPSTREAM_INTERVAL_MINUTES: "15",
       MANUAL_REFRESH_COOLDOWN_SECONDS: "180",
       MAX_DAILY_QUOTA_PER_ACCOUNT: "50",
@@ -75,6 +75,7 @@ describe("HawklyxCoordinator Durable Object", () => {
       // Quota incremented by exactly 1
       const health = await coordinator.getHealth();
       expect(health.total_requests_today).toBe(1);
+      expect([...storageEngine.accountUsage.values()].reduce((total, account) => total + account.used_today, 0)).toBe(health.total_requests_today);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -104,6 +105,8 @@ describe("HawklyxCoordinator Durable Object", () => {
       expect(storageEngine.observations.has("last_known_good")).toBe(true);
       expect(storageEngine.systemState.has("last_upstream_attempt_ms")).toBe(true);
       expect(storageEngine.accountUsage.get(1)?.used_today).toBe(1);
+      expect(Number(storageEngine.systemState.get("automatic_used_today")) + Number(storageEngine.systemState.get("manual_used_today")))
+        .toBe([...storageEngine.accountUsage.values()].reduce((total, account) => total + account.used_today, 0));
 
       // Simulate Isolate crash / restart: coordinator1 is garbage collected
       // Coordinator 2 starts up using the EXACT SAME storage engine
@@ -132,7 +135,7 @@ describe("HawklyxCoordinator Durable Object", () => {
     try {
       // 1. Initial valid, non-stale, non-synthetic observation
       globalThis.fetch = vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(sampleValidPriceResponse(86.5, false, false)), {
+        new Response(JSON.stringify(sampleValidPriceResponse(86.5)), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         })
@@ -145,9 +148,9 @@ describe("HawklyxCoordinator Durable Object", () => {
       expect(res1.body.status).toBe("fresh");
       expect(res1.body.data?.price).toBe(86.5);
 
-      // 2. Upstream returns a response marked stale: true
+      // 2. Upstream returns an older source timestamp than cached lastKnownGood
       globalThis.fetch = vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(sampleValidPriceResponse(70.0, true, false)), {
+        new Response(JSON.stringify(sampleValidPriceResponse(70.0, "2026-10-14T12:00:00Z")), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         })
@@ -162,7 +165,7 @@ describe("HawklyxCoordinator Durable Object", () => {
       expect(res2.body.status).toBe("stale");
       // The last known-good observation (86.5) was preserved!
       expect(res2.body.data?.price).toBe(86.5);
-      expect(res2.body.message).toContain("stale/synthetic");
+      expect(res2.body.message).toContain("older source timestamp");
 
       // 3. Upstream completely fails now: verify fallback serves the preserved 86.5
       globalThis.fetch = vi.fn().mockRejectedValue(new Error("Network completely down"));
@@ -220,7 +223,7 @@ describe("HawklyxCoordinator Durable Object", () => {
 
     globalThis.fetch = vi.fn().mockImplementation(async (url, init: any) => {
       attempt++;
-      const auth = init.headers.Authorization;
+      const auth = init.headers["x-api-key"];
       if (auth.includes("key_alpha")) {
         // First account returns 401 Unauthorized
         return new Response(JSON.stringify({ status: "error", error: "Unauthorized" }), { status: 401 });
@@ -261,6 +264,43 @@ describe("HawklyxCoordinator Durable Object", () => {
 
       // Only Account 2 was called (attempt === 1)
       expect(attempt).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("does not fan a provider 429 out across every credential in one refresh", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "rate limited" }), {
+      status: 429,
+      headers: { "Retry-After": "300" },
+    }));
+    try {
+      const state = createMockDurableObjectState(storageEngine);
+      const env = { ...mockEnv, TICKERLAYER_API_KEY_3: "key_gamma", TICKERLAYER_API_KEY_4: "key_delta", TICKERLAYER_API_KEY_5: "key_epsilon" };
+      const coordinator = new HawklyxCoordinator(state, env);
+      const result = await coordinator.handlePriceRequest({ force: true });
+      expect(result.body.status).toBe("no_data");
+      expect(result.status).toBe(503);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      const health = await coordinator.getHealth();
+      expect(health.active_accounts).toBe(0);
+      expect(health.accounts[0].quarantine_reason).toBe("RATE_LIMITED");
+      expect(storageEngine.systemState.get("provider_rate_limited_until")).toBe(String(Date.parse("2026-10-14T14:05:00Z")));
+      expect(storageEngine.accountUsage.get(1)?.used_today).toBe(1);
+      expect(Number(storageEngine.systemState.get("automatic_used_today")) + Number(storageEngine.systemState.get("manual_used_today"))).toBe(1);
+
+      // A new DO instance reloads the shared cooldown; after it expires, the
+      // configured keys become eligible again without clearing durable state.
+      const restored = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), env);
+      vi.setSystemTime(new Date("2026-10-14T14:05:01Z"));
+      restored.setNowProvider(() => Date.now());
+      globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(sampleValidPriceResponse(84.2)), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }));
+      await expect(restored.handlePriceRequest({ force: true })).resolves.toMatchObject({ body: { status: "fresh" } });
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -324,12 +364,15 @@ describe("HawklyxCoordinator Durable Object", () => {
     const state = createMockDurableObjectState(storageEngine);
     // Seed storage with yesterday's usage
     storageEngine.systemState.set("last_reset_day", "2020-01-01");
+    storageEngine.systemState.set("automatic_used_today", "8");
+    storageEngine.systemState.set("manual_used_today", "2");
+    storageEngine.systemState.set("provider_rate_limited_until", String(Date.now() + 600_000));
     storageEngine.accountUsage.set(1, {
       slot: 1,
       used_today: 45,
       last_used_at: Date.now() - 100000,
       quarantined_until: Date.now() + 500000,
-      quarantine_reason: "EXHAUSTED",
+      quarantine_reason: "ACCOUNT_LIMIT",
     });
 
     const coordinator = new HawklyxCoordinator(state, mockEnv);
@@ -338,8 +381,287 @@ describe("HawklyxCoordinator Durable Object", () => {
     // After loading with a new UTC date, used_today is reset and EXHAUSTED quarantine cleared
     expect(health.total_requests_today).toBe(0);
     expect(health.accounts[0].used_today).toBe(0);
-    expect(health.accounts[0].active).toBe(true);
+    // The reset restores internal usage, while the still-active shared
+    // provider cooldown correctly keeps every slot unavailable.
+    expect(health.active_accounts).toBe(0);
+    expect(health.accounts[0].active).toBe(false);
+    expect(storageEngine.systemState.get("automatic_used_today")).toBe("0");
+    expect(storageEngine.systemState.get("manual_used_today")).toBe("0");
+    expect(storageEngine.systemState.get("provider_rate_limited_until")).toBe(String(Date.now() + 600_000));
     expect(storageEngine.systemState.get("last_reset_day")).toBe(new Date().toISOString().slice(0, 10));
+  });
+
+  it("resets production-shaped exhausted state when the persisted UTC day is missing", async () => {
+    vi.setSystemTime(new Date("2026-10-27T14:00:00Z"));
+    storageEngine.systemState.delete("last_reset_day");
+    storageEngine.systemState.set("automatic_used_today", "213");
+    storageEngine.systemState.set("manual_used_today", "21");
+    storageEngine.systemState.set("last_successful_fetch_ms", String(Date.parse("2026-10-22T23:45:53.817Z")));
+    storageEngine.systemState.set("last_upstream_attempt_ms", "0");
+    for (const slot of [1, 2, 3, 4, 5]) {
+      storageEngine.accountUsage.set(slot, {
+        slot,
+        used_today: 50,
+        last_used_at: Date.parse("2026-10-22T23:45:53.817Z"),
+        quarantined_until: Date.parse("2026-10-23T00:00:00.000Z"),
+        quarantine_reason: "ACCOUNT_LIMIT",
+      });
+    }
+    storageEngine.observations.set("last_known_good", {
+      key: "last_known_good",
+      data: JSON.stringify({
+        code: "BRENT_CRUDE_USD",
+        name: "Brent Crude Oil",
+        price: 80.25,
+        currency: "USD",
+        unit: "USD / barrel",
+        formatted: "$80.25",
+        as_of: "2026-10-18T09:55:00Z",
+        collected_at: null,
+        created_at: null,
+        fetched_at: "2026-10-18T10:00:00Z",
+        is_stale: false,
+        is_synthetic: false,
+        source: "Market Data",
+      }),
+      updated_at: Date.parse("2026-10-22T23:45:53.817Z"),
+    });
+    const env = {
+      ...mockEnv,
+      TICKERLAYER_API_KEY_3: "key_gamma",
+      TICKERLAYER_API_KEY_4: "key_delta",
+      TICKERLAYER_API_KEY_5: "key_epsilon",
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(sampleValidPriceResponse(83.75, "2026-10-27T13:55:00Z")), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    try {
+      const coordinator = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), env);
+      const result = await coordinator.handlePriceRequest({ requestClass: "automatic", triggerSource: "cron" });
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(result.body.status).toBe("fresh");
+      expect(result.body.data?.price).toBe(83.75);
+      expect(storageEngine.systemState.get("last_reset_day")).toBe("2026-10-27");
+      expect(storageEngine.systemState.get("automatic_used_today")).toBe("1");
+      expect(storageEngine.systemState.get("manual_used_today")).toBe("0");
+      expect([...storageEngine.accountUsage.values()].map((account) => account.used_today)).toEqual([1, 0, 0, 0, 0]);
+      expect([...storageEngine.accountUsage.values()].every((account) => account.quarantine_reason === null)).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("preserves provider quota quarantine while resetting a missing persisted day", async () => {
+    vi.setSystemTime(new Date("2026-10-27T14:00:00Z"));
+    storageEngine.systemState.delete("last_reset_day");
+    storageEngine.systemState.set("automatic_used_today", "8");
+    storageEngine.systemState.set("manual_used_today", "2");
+    storageEngine.accountUsage.set(1, {
+      slot: 1,
+      used_today: 50,
+      last_used_at: Date.parse("2026-10-22T23:45:00Z"),
+      quarantined_until: Date.parse("2026-10-23T00:00:00Z"),
+      quarantine_reason: "ACCOUNT_LIMIT",
+    });
+    const providerReset = Date.parse("2026-10-28T00:00:00Z");
+    storageEngine.accountUsage.set(2, {
+      slot: 2,
+      used_today: 1,
+      last_used_at: Date.parse("2026-10-22T23:40:00Z"),
+      quarantined_until: providerReset,
+      quarantine_reason: "PROVIDER_QUOTA",
+    });
+
+    const coordinator = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), mockEnv);
+    const health = await coordinator.getHealth();
+
+    expect(storageEngine.systemState.get("last_reset_day")).toBe("2026-10-27");
+    expect(storageEngine.systemState.get("automatic_used_today")).toBe("0");
+    expect(storageEngine.systemState.get("manual_used_today")).toBe("0");
+    expect(storageEngine.accountUsage.get(1)).toMatchObject({
+      used_today: 0,
+      quarantined_until: null,
+      quarantine_reason: null,
+    });
+    expect(storageEngine.accountUsage.get(2)).toMatchObject({
+      used_today: 0,
+      quarantined_until: providerReset,
+      quarantine_reason: "PROVIDER_QUOTA",
+    });
+    expect(health.accounts[0].active).toBe(true);
+    expect(health.accounts[1].active).toBe(false);
+  });
+
+  it("reads persisted quota state without initialization, reset, scheduling, or writes", async () => {
+    storageEngine.systemState.set("last_reset_day", "2026-10-13");
+    storageEngine.systemState.set("automatic_used_today", "213");
+    storageEngine.systemState.set("manual_used_today", "21");
+    storageEngine.systemState.set("provider_rate_limited_until", String(Date.parse("2026-10-14T14:10:00Z")));
+    for (const slot of [1, 2, 3, 4, 5]) {
+      storageEngine.accountUsage.set(slot, {
+        slot,
+        used_today: 50,
+        last_used_at: Date.parse("2026-10-13T20:00:00Z"),
+        quarantined_until: Date.parse("2026-10-15T00:00:00Z"),
+        quarantine_reason: "ACCOUNT_LIMIT",
+      });
+    }
+    const beforeSystem = new Map(storageEngine.systemState);
+    const beforeAccounts = new Map([...storageEngine.accountUsage].map(([slot, row]) => [slot, { ...row }]));
+    const coordinator = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), {
+      ...mockEnv,
+      TICKERLAYER_API_KEY_3: "key_gamma",
+      TICKERLAYER_API_KEY_4: "key_delta",
+      TICKERLAYER_API_KEY_5: "key_epsilon",
+    });
+
+    const diagnostic = await coordinator.getQuotaDiagnostics();
+
+    expect(diagnostic.storage_status).toBe("ok");
+    expect(diagnostic.build_id).toBe("tickerlayer-5m-20261218-01");
+    expect(diagnostic.reset).toEqual({
+      persisted_utc_day: "2026-10-13",
+      current_utc_day: "2026-10-14",
+      reset_would_run_before_next_request: true,
+    });
+    expect(diagnostic.counters).toEqual({ automatic: 213, manual: 21, global_total: 234 });
+    expect(diagnostic.accounts).toHaveLength(5);
+    expect(diagnostic.accounts.every((account) => account.used_today === 50)).toBe(true);
+    expect(diagnostic.accounts.every((account) => account.eligible_after_pending_reset)).toBe(true);
+    expect(diagnostic.provider_cooldown.active).toBe(true);
+    expect(diagnostic.request_assessment.automatic).toMatchObject({
+      rejected_before_upstream: true,
+      rejection_reason: "shared_provider_cooldown_active",
+      selected_slot: null,
+    });
+    expect(storageEngine.systemState).toEqual(beforeSystem);
+    expect(storageEngine.accountUsage).toEqual(beforeAccounts);
+    expect(storageEngine.writeCount).toBe(0);
+    expect(storageEngine.transactionCount).toBe(0);
+    expect(storageEngine.alarmSetCount).toBe(0);
+  });
+
+  it("assesses eligible accounts without contacting the provider", async () => {
+    storageEngine.systemState.set("last_reset_day", "2026-10-14");
+    storageEngine.systemState.set("automatic_used_today", "7");
+    storageEngine.systemState.set("manual_used_today", "2");
+    const coordinator = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), {
+      ...mockEnv,
+      TICKERLAYER_API_KEY_3: "key_gamma",
+      TICKERLAYER_API_KEY_4: "key_delta",
+      TICKERLAYER_API_KEY_5: "key_epsilon",
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    const diagnostic = await coordinator.getQuotaDiagnostics();
+
+    expect(diagnostic.request_assessment.automatic).toMatchObject({
+      rejected_before_upstream: false,
+      rejection_reason: null,
+      eligible_account_count: 5,
+      selected_slot: 1,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(storageEngine.writeCount).toBe(0);
+  });
+
+  it("persists the UTC reset when a failed provider request crosses midnight", async () => {
+    vi.setSystemTime(new Date("2026-10-14T23:59:59Z"));
+    storageEngine.systemState.set("last_reset_day", "2026-10-14");
+    storageEngine.systemState.set("automatic_used_today", "4");
+    storageEngine.systemState.set("manual_used_today", "0");
+    storageEngine.accountUsage.set(1, {
+      slot: 1,
+      used_today: 4,
+      last_used_at: Date.now() - 60_000,
+      quarantined_until: null,
+      quarantine_reason: null,
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockImplementation(async () => {
+      vi.setSystemTime(new Date("2026-10-15T00:00:01Z"));
+      return new Response(JSON.stringify({ error: "rate limited" }), {
+        status: 429,
+        headers: { "Retry-After": "300" },
+      });
+    });
+    try {
+      const coordinator = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), mockEnv);
+      await coordinator.handlePriceRequest({ requestClass: "automatic" });
+      const health = await coordinator.getHealth();
+      expect(storageEngine.systemState.get("last_reset_day")).toBe("2026-10-15");
+      expect(health.automatic_requests_today).toBe(0);
+      expect(health.manual_requests_today).toBe(0);
+      expect(health.accounts[0].used_today).toBe(0);
+      expect(storageEngine.accountUsage.get(1)?.used_today).toBe(0);
+      expect(Number(storageEngine.systemState.get("provider_rate_limited_until")))
+        .toBe(Date.parse("2026-10-15T00:04:59Z"));
+      expect(health.active_accounts).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns stale cached data and the UTC reset time when every slot hit its internal limit", async () => {
+    vi.setSystemTime(new Date("2026-10-14T14:00:00Z"));
+    storageEngine.systemState.set("last_reset_day", "2026-10-14");
+    storageEngine.systemState.set("automatic_used_today", "213");
+    storageEngine.systemState.set("manual_used_today", "21");
+    storageEngine.systemState.set("last_successful_fetch_ms", String(Date.parse("2026-10-10T12:00:00Z")));
+    storageEngine.systemState.set("last_upstream_attempt_ms", String(Date.parse("2026-10-14T13:50:00Z")));
+    for (const slot of [1, 2, 3, 4, 5]) {
+      storageEngine.accountUsage.set(slot, {
+        slot,
+        used_today: 50,
+        last_used_at: Date.parse("2026-10-14T13:00:00Z"),
+        quarantined_until: Date.parse("2026-10-15T00:00:00Z"),
+        quarantine_reason: "ACCOUNT_LIMIT",
+      });
+    }
+    storageEngine.observations.set("last_known_good", {
+      key: "last_known_good",
+      data: JSON.stringify({
+        code: "BRENT_CRUDE_USD",
+        name: "Brent Crude Oil",
+        price: 80.25,
+        currency: "USD",
+        unit: "USD / barrel",
+        formatted: "$80.25",
+        as_of: "2026-10-18T09:55:00Z",
+        collected_at: null,
+        created_at: null,
+        fetched_at: "2026-10-18T10:00:00Z",
+        is_stale: false,
+        is_synthetic: false,
+        source: "Market Data",
+      }),
+      updated_at: Date.parse("2026-10-10T12:00:00Z"),
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("No account should be eligible"));
+
+    try {
+      const coordinator = new HawklyxCoordinator(createMockDurableObjectState(storageEngine), {
+        ...mockEnv,
+        TICKERLAYER_API_KEY_3: "key_gamma",
+        TICKERLAYER_API_KEY_4: "key_delta",
+        TICKERLAYER_API_KEY_5: "key_epsilon",
+      });
+      const result = await coordinator.handlePriceRequest({ requestClass: "automatic", triggerSource: "cron" });
+
+      expect(result.body.status).toBe("quota_exhausted");
+      expect(result.body.data?.price).toBe(80.25);
+      expect(result.body.data?.is_stale).toBe(true);
+      expect(result.body.next_refresh_allowed_at).toBe("2026-10-15T00:00:00.000Z");
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(storageEngine.accountUsage.get(1)?.used_today).toBe(50);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("protects 110-request automatic reserve: blocks manual requests when 140 cap reached while automatic requests succeed", async () => {
@@ -361,7 +683,21 @@ describe("HawklyxCoordinator Durable Object", () => {
       // Add existing observation
       storageEngine.observations.set("last_known_good", {
         key: "last_known_good",
-        data: JSON.stringify(sampleValidPriceResponse(82.0).data),
+        data: JSON.stringify({
+        code: "BRENT_CRUDE_USD",
+        name: "Brent Crude Oil",
+        price: 82.0,
+        currency: "USD",
+        unit: "USD / barrel",
+        formatted: "$82.00",
+        as_of: "2026-10-14T13:50:00Z",
+        collected_at: null,
+        created_at: null,
+        fetched_at: "2026-10-14T13:50:00Z",
+        is_stale: false,
+        is_synthetic: false,
+        source: "Market Data",
+      }),
         updated_at: Date.now() - 600000,
       });
 
@@ -378,7 +714,7 @@ describe("HawklyxCoordinator Durable Object", () => {
 
       // Automatic request must STILL succeed because automatic reserve (110) is untouched!
       storageEngine.systemState.set("last_upstream_attempt_ms", "0");
-      const autoRes = await coordinator.handlePriceRequest({ requestClass: "automatic" });
+      const autoRes = await coordinator.handlePriceRequest({ requestClass: "automatic", triggerSource: "cron" });
       expect(autoRes.status).toBe(200);
       expect(autoRes.body.status).toBe("fresh");
       expect(autoRes.body.data?.price).toBe(83.5);
@@ -397,6 +733,23 @@ describe("HawklyxCoordinator Durable Object", () => {
     }
   });
 
+  it("does not quarantine key or rotate on HTTP 403 forbidden response", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
+    try {
+      const state = createMockDurableObjectState(storageEngine);
+      const coordinator = new HawklyxCoordinator(state, mockEnv);
+      const res = await coordinator.handlePriceRequest({ requestClass: "automatic", triggerSource: "cron" });
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(503);
+      const health = await coordinator.getHealth();
+      expect(health.active_accounts).toBe(2);
+      expect(health.accounts[0].quarantine_reason).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("skips upstream call during market closure on automatic requests, strictly preserving quota", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockImplementation(async () => {
@@ -410,7 +763,21 @@ describe("HawklyxCoordinator Durable Object", () => {
       storageEngine.systemState.set("last_reset_day", "2026-10-17");
       storageEngine.observations.set("last_known_good", {
         key: "last_known_good",
-        data: JSON.stringify(sampleValidPriceResponse(86.25).data),
+        data: JSON.stringify({
+        code: "BRENT_CRUDE_USD",
+        name: "Brent Crude Oil",
+        price: 86.25,
+        currency: "USD",
+        unit: "USD / barrel",
+        formatted: "$86.25",
+        as_of: "2026-10-16T21:55:00Z",
+        collected_at: null,
+        created_at: null,
+        fetched_at: "2026-10-16T21:55:00Z",
+        is_stale: false,
+        is_synthetic: false,
+        source: "Market Data",
+      }),
         updated_at: new Date("2026-10-16T21:55:00Z").getTime(),
       });
 

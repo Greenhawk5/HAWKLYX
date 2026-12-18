@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.Shader
 import ir.alifaniani.hawklyx.data.model.HistoricalPointModel
 import ir.alifaniani.hawklyx.domain.PriceDirection
+import java.util.Locale
 
 /**
  * Lightweight, static Android Canvas chart renderer for the HAWKLYX Market Intelligence widget.
@@ -223,8 +224,8 @@ object WidgetChartRenderer {
             textSize = 18f
             textAlign = Paint.Align.RIGHT
         }
-        canvas.drawText("H: $%.2f".format(maxPrice), widthPx - paddingRight, paddingTop - 4f, labelPaint)
-        canvas.drawText("L: $%.2f".format(minPrice), widthPx - paddingRight, heightPx - paddingBottom + 12f, labelPaint)
+        canvas.drawText(String.format(Locale.US, "H: $%.2f", maxPrice), widthPx - paddingRight, paddingTop - 4f, labelPaint)
+        canvas.drawText(String.format(Locale.US, "L: $%.2f", minPrice), widthPx - paddingRight, heightPx - paddingBottom + 12f, labelPaint)
 
         return bitmap
     }

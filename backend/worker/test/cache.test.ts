@@ -35,6 +35,16 @@ describe("CacheManager", () => {
     expect(cache.isFresh(now + 16 * 60 * 1000)).toBe(false);
   });
 
+  it("marks an aged cached observation stale in the response without mutating stored data", () => {
+    const cache = new CacheManager({ freshnessIntervalMinutes: 15 });
+    const fetchedAt = Date.parse("2026-10-18T10:00:00Z");
+    cache.storeObservation(dummyObs, fetchedAt);
+
+    expect(cache.getObservationForResponse(fetchedAt + 14 * 60 * 1000)?.is_stale).toBe(false);
+    expect(cache.getObservationForResponse(fetchedAt + 16 * 60 * 1000)?.is_stale).toBe(true);
+    expect(cache.getLastKnownGood()?.is_stale).toBe(false);
+  });
+
   it("treats observation marked stale/synthetic upstream as not fresh", () => {
     const cache = new CacheManager({ freshnessIntervalMinutes: 15 });
     const now = 1000000;
@@ -106,6 +116,32 @@ describe("CacheManager", () => {
 
     // lastKnownGood must still remain 80.5
     expect(cache.getLastKnownGood()?.price).toBe(80.5);
+  });
+
+  it("never overwrites a newer valid price with an older source timestamp", () => {
+    const cache = new CacheManager({ freshnessIntervalMinutes: 5 });
+    const now = Date.parse("2026-12-18T16:00:00Z");
+    cache.storeObservation({ ...dummyObs, price: 85.0, as_of: "2026-12-18T15:55:00Z" }, now);
+
+    const storedOlder = cache.storeObservation({ ...dummyObs, price: 79.0, as_of: "2026-12-18T15:00:00Z" }, now + 300_000);
+    expect(storedOlder).toBe(false);
+    expect(cache.getLastKnownGood()?.price).toBe(85.0);
+    expect(cache.getLastKnownGood()?.as_of).toBe("2026-12-18T15:55:00Z");
+
+    const storedNewer = cache.storeObservation({ ...dummyObs, price: 86.2, as_of: "2026-12-18T16:00:00Z" }, now + 300_000);
+    expect(storedNewer).toBe(true);
+    expect(cache.getLastKnownGood()?.price).toBe(86.2);
+  });
+
+  it("supports jitter tolerance for 5-minute scheduled Cron freshness checks", () => {
+    const cache = new CacheManager({ freshnessIntervalMinutes: 5 });
+    const fetchedAt = Date.parse("2026-12-18T16:00:02Z");
+    cache.storeObservation({ ...dummyObs, as_of: "2026-12-18T16:00:00Z" }, fetchedAt);
+
+    // At T+4m58s, client still sees fresh cache, while scheduled Cron (30s jitter tolerance) refreshes
+    const nextCron = Date.parse("2026-12-18T16:05:00Z");
+    expect(cache.isFresh(nextCron)).toBe(true);
+    expect(cache.isFresh(nextCron, 30_000)).toBe(false);
   });
 
   it("supports hydration and dumping of cached state", () => {

@@ -7,15 +7,15 @@ Copyright (c) 2026 Ali Faniani (<ali.faniani@gmail.com>)
 Website: [https://alifaniani.ir](https://alifaniani.ir)
 Repository: [https://github.com/Greenhawk5/HAWKLYX](https://github.com/Greenhawk5/HAWKLYX)
 
-This project is licensed under the [MIT License](file:///LICENSE).
+This project is licensed under the [MIT License](LICENSE).
 
 ---
 
 ## Data Source & Market Attribution
 
 HAWKLYX monitors Brent crude oil benchmark pricing (`BRENT_CRUDE_USD`).
-- **Data Provider**: Upstream commodity pricing data is fetched via [OilPriceAPI](https://www.oilpriceapi.com/).
-- **Usage Scope**: The data provider's support team confirmed that multi-account allowance pooling is acceptable within this personal, educational, testing, and non-commercial project scope.
+- **Data Provider**: Upstream Brent commodity reference pricing (`BRENTUSD`) is fetched via [TickerLayer](https://tickerlayer.com).
+- **Usage Scope**: Operated under TickerLayer provider terms for this project. Commodity snapshot data is indicative and derived, not guaranteed to match official ICE exchange quotes or settlement prices.
 - **Disclaimer**: HAWKLYX provides market data for personal, educational, and observational purposes only. It is neither intended for nor certified as real-time financial trading, broker execution, or investment advisory. Market quotes may be subject to upstream exchange reporting delays and caching intervals.
 
 ---

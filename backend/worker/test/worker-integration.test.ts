@@ -8,6 +8,7 @@ describe("Worker Endpoints Integration", () => {
   let baseEnv: Env;
   let coordinator: HawklyxCoordinator;
   let envWithDO: Env;
+  let storageEngine: MockSqlStorageEngine;
 
   function createDOBinding(inst: any): DurableObjectNamespace {
     return {
@@ -26,17 +27,19 @@ describe("Worker Endpoints Integration", () => {
     vi.setSystemTime(new Date("2026-10-14T14:00:00Z"));
 
     baseEnv = {
-      OILPRICEAPI_KEY_1: "test_key_1",
-      OILPRICEAPI_KEY_2: "test_key_2",
-      DEFAULT_UPSTREAM_INTERVAL_MINUTES: "15",
+      TICKERLAYER_API_KEY_1: "test_key_1",
+      TICKERLAYER_API_KEY_2: "test_key_2",
+      DEFAULT_UPSTREAM_INTERVAL_MINUTES: "5",
       MANUAL_REFRESH_COOLDOWN_SECONDS: "180",
       MAX_DAILY_QUOTA_PER_ACCOUNT: "50",
       GLOBAL_DAILY_BUDGET: "250",
       AUTOMATIC_RESERVE_BUDGET: "110",
       MANUAL_BUDGET_CAP: "140",
+      HAWKLYX_DIAGNOSTIC_TOKEN: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     };
 
     const storage = new MockSqlStorageEngine();
+    storageEngine = storage;
     const state = createMockDurableObjectState(storage);
     coordinator = new HawklyxCoordinator(state, baseEnv);
 
@@ -48,6 +51,57 @@ describe("Worker Endpoints Integration", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("denies unauthenticated diagnostic access before touching the Durable Object", async () => {
+    const getByName = vi.spyOn(envWithDO.COORDINATOR!, "getByName");
+    for (const authorization of [null, "Bearer wrong-token"]) {
+      const headers = authorization ? { Authorization: authorization } : undefined;
+      const res = await worker.fetch(new Request("http://localhost/__operator/quota-diagnostics", { headers }), envWithDO);
+      expect(res.status).toBe(404);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    }
+    const preflight = await worker.fetch(new Request("http://localhost/__operator/quota-diagnostics", { method: "OPTIONS" }), envWithDO);
+    expect(preflight.status).toBe(404);
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(getByName).not.toHaveBeenCalled();
+  });
+
+  it("serves the authenticated diagnostic without invoking health or changing persisted state", async () => {
+    storageEngine.systemState.set("last_reset_day", "2026-10-13");
+    storageEngine.systemState.set("automatic_used_today", "213");
+    storageEngine.systemState.set("manual_used_today", "21");
+    storageEngine.accountUsage.set(1, {
+      slot: 1,
+      used_today: 50,
+      last_used_at: Date.parse("2026-10-13T20:00:00Z"),
+      quarantined_until: Date.parse("2026-10-15T00:00:00Z"),
+      quarantine_reason: "ACCOUNT_LIMIT",
+    });
+    const beforeSystem = new Map(storageEngine.systemState);
+    const beforeAccounts = new Map([...storageEngine.accountUsage].map(([slot, row]) => [slot, { ...row }]));
+    const healthSpy = vi.spyOn(coordinator, "getHealth");
+    const req = new Request("http://localhost/__operator/quota-diagnostics", {
+      headers: { Authorization: `Bearer ${baseEnv.HAWKLYX_DIAGNOSTIC_TOKEN}` },
+    });
+
+    const res = await worker.fetch(req, envWithDO);
+    const diagnostic = await res.json() as Record<string, any>;
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(diagnostic.read_only).toBe(true);
+    expect(diagnostic.reset.persisted_utc_day).toBe("2026-10-13");
+    expect(diagnostic.reset.reset_would_run_before_next_request).toBe(true);
+    expect(diagnostic.counters.global_total).toBe(234);
+    expect(healthSpy).not.toHaveBeenCalled();
+    expect(storageEngine.systemState).toEqual(beforeSystem);
+    expect(storageEngine.accountUsage).toEqual(beforeAccounts);
+    expect(storageEngine.writeCount).toBe(0);
+    expect(storageEngine.transactionCount).toBe(0);
+    expect(storageEngine.alarmSetCount).toBe(0);
+    expect(JSON.stringify(diagnostic)).not.toContain("test_key_1");
   });
 
   it("fails closed with 503 when COORDINATOR binding is completely missing", async () => {
@@ -130,17 +184,12 @@ describe("Worker Endpoints Integration", () => {
   it("returns fresh observation upon successful upstream call", async () => {
     const originalFetch = globalThis.fetch;
     const fakeApiResponse = {
-      status: "success",
-      data: {
-        price: 81.2,
-        formatted: "$81.20",
-        currency: "USD",
-        code: "BRENT_CRUDE_USD",
-        as_of: "2026-10-18T10:00:00Z",
-        stale: false,
-        synthetic: false,
-        source: "OilPriceAPI",
-      },
+      symbol: "BRENTUSD",
+      last_price: 81.2,
+      last_timestamp: Date.parse("2026-10-14T13:55:00Z"),
+      prev_close: 80.5,
+      change: 0.7,
+      change_percent: 0.87,
     };
 
     globalThis.fetch = vi.fn().mockResolvedValue(
@@ -151,7 +200,7 @@ describe("Worker Endpoints Integration", () => {
     );
 
     try {
-      const req = new Request("http://localhost/api/v1/price/latest?force=true");
+      const req = new Request("http://localhost/api/v1/price/latest");
       const res = await worker.fetch(req, envWithDO);
 
       expect(res.status).toBe(200);
@@ -159,41 +208,38 @@ describe("Worker Endpoints Integration", () => {
       expect(body.status).toBe("fresh");
       expect(body.data?.price).toBe(81.2);
       expect(body.data?.code).toBe("BRENT_CRUDE_USD");
-      expect(body.data?.as_of).toBe("2026-10-18T10:00:00Z");
+      expect(body.data?.as_of).toBe("2026-10-14T13:55:00.000Z");
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it("serves cached observation when requested again within cooldown or freshness window", async () => {
-    // 1st request: seed the DO coordinator cache
+  it("ignores ?force=true on public client route and serves cached observation without upstream calls", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
-          status: "success",
-          data: {
-            price: 81.2,
-            code: "BRENT_CRUDE_USD",
-            stale: false,
-            synthetic: false,
-          },
+          symbol: "BRENTUSD",
+          last_price: 81.2,
+          last_timestamp: Date.parse("2026-10-14T13:55:00Z"),
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )
     );
 
     try {
-      await worker.fetch(new Request("http://localhost/api/v1/price/latest?force=true"), envWithDO);
+      // Seed cache via cold start
+      await worker.fetch(new Request("http://localhost/api/v1/price/latest"), envWithDO);
 
-      // 2nd request: serve from cache without calling fetch
+      // Even past freshness window and with ?force=true, public client route MUST NOT call upstream
+      vi.advanceTimersByTime(10 * 60 * 1000);
       globalThis.fetch = vi.fn().mockRejectedValue(new Error("Should not be called!"));
-      const req = new Request("http://localhost/api/v1/price/latest");
+      const req = new Request("http://localhost/api/v1/price/latest?force=true");
       const res = await worker.fetch(req, envWithDO);
 
       expect(res.status).toBe(200);
       const body = (await res.json()) as HawklyxPriceResponse;
-      expect(body.status).toBe("fresh");
+      expect(body.status).toBe("stale");
       expect(body.data?.price).toBe(81.2);
     } finally {
       globalThis.fetch = originalFetch;

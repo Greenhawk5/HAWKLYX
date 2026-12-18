@@ -1,13 +1,38 @@
 <resources>
+    <!-- Brand & App -->
     <string name="app_name">HAWKLYX</string>
-    <string name="widget_name">HAWKLYX Market Snapshot</string>
-    <string name="widget_description">Compact Brent crude oil price snapshot with real-time freshness and quick refresh</string>
-    <string name="widget_snapshot_name">HAWKLYX Market Snapshot</string>
-    <string name="widget_snapshot_description">Compact Brent crude oil price snapshot with real-time freshness and quick refresh</string>
-    <string name="widget_intelligence_name">HAWKLYX Market Intelligence</string>
-    <string name="widget_intelligence_description">Brent crude price and authentic 7-day historical market trend chart</string>
+    <string name="app_subtitle">Brent Crude Price Monitor</string>
+    <string name="cd_hawklyx_logo">HAWKLYX Logo</string>
+    <string name="cd_hawklyx_brand_mark">HAWKLYX Falcon Brand Mark</string>
+    <string name="press_back_to_exit">Press back again to exit</string>
+
+    <!-- Language Switcher -->
+    <string name="cd_switch_language">Select language</string>
+    <string name="language_switch_label">FA</string>
+
+    <!-- Navigation & Header -->
+    <string name="cd_about_button">About HAWKLYX and Architecture</string>
+    <string name="cd_return_home">Return to Home</string>
+    <string name="about_title">About HAWKLYX</string>
+
+    <!-- Initial Loading -->
+    <string name="loading_connecting">Connecting to HAWKLYX Edge Service…</string>
+    <string name="loading_synchronizing">Synchronizing with Cloudflare edge coordinator</string>
+
+    <!-- Hero Price Card -->
     <string name="instrument_brent">BRENT CRUDE</string>
+    <string name="instrument_brent_spot">BRENT CRUDE SPOT</string>
+    <string name="instrument_brent_intelligence">BRENT CRUDE INTELLIGENCE</string>
+    <string name="instrument_brent_full">Brent Crude Oil</string>
     <string name="unit_usd_bbl">USD / barrel</string>
+    <string name="unit_usd_bbl_full">USD per barrel (bbl)</string>
+    <string name="label_source_observation">Source observation</string>
+    <string name="label_last_edge_sync">Last edge sync</string>
+    <string name="label_24h_placeholder">24h —</string>
+    <string name="label_24h_value">24h %1$s</string>
+    <string name="label_24h_context">24h: %1$s • %2$s</string>
+
+    <!-- Status Badges -->
     <string name="status_fresh">LIVE</string>
     <string name="status_stale">STALE</string>
     <string name="status_refreshing">SYNCING</string>
@@ -15,12 +40,125 @@
     <string name="status_quota_limit">QUOTA LIMIT</string>
     <string name="status_market_closed">MARKET CLOSED</string>
     <string name="status_no_data">NO DATA</string>
-    <string name="tap_to_refresh">Tap to refresh</string>
-    <string name="refresh_cooldown">Cooldown active</string>
+
+    <!-- Cadence Card -->
+    <string name="cadence_section_title">SCHEDULED EDGE CADENCE</string>
+    <string name="cadence_mode_live">5-MIN CADENCE</string>
+    <string name="cadence_paused_value">PAUSED</string>
+    <string name="cadence_paused_label">Edge Cadence Paused</string>
+    <string name="cadence_next_sync_label">Next Edge Sync In</string>
+    <string name="cadence_desc_closed">Background updates are paused during market closure to protect daily API budget. Cadence resumes at Sunday 23:00 London weekly opening.</string>
+    <string name="cadence_desc_open">Background updates follow a 5-minute cadence. Android may defer execution because of battery optimization and Doze mode.</string>
+
+    <!-- Status & Error Messages -->
+    <string name="msg_syncing">Syncing with edge coordinator…</string>
+    <string name="msg_awaiting_first_sync">Awaiting first synchronization</string>
+    <string name="msg_price_up_to_date">Brent crude price observation is up to date.</string>
+    <string name="msg_showing_cached">Displaying verified cached price observation</string>
+    <string name="msg_stale_observation">Cached price observation</string>
+    <string name="msg_older_observation_preserved">Received older source timestamp. Preserving newer valid price.</string>
+    <string name="msg_market_closed_last_price">Market closed • Last available price</string>
+    <string name="msg_offline_preserving">Network offline • Preserving last price</string>
+    <string name="msg_network_failed_no_cache">Network connection failed. Check connectivity.</string>
+    <string name="msg_quota_exhausted">Daily quota reached • Preserving price</string>
+    <string name="msg_invalid_response">Could not obtain new price quote. Preserving last valid price.</string>
+    <string name="msg_live_quote_5m">Live energy quote • 5m cadence</string>
+    <string name="msg_wait_to_refresh">Wait %1$ss to refresh</string>
+
+    <!-- Market Specifications Card -->
+    <string name="market_specs_title">MARKET SPECIFICATIONS</string>
+    <string name="spec_commodity_benchmark">Commodity Benchmark</string>
+    <string name="spec_contract_symbol">Contract Symbol</string>
+    <string name="spec_denomination">Denomination</string>
+    <string name="spec_edge_upstream_source">Edge Upstream Source</string>
+    <string name="spec_edge_coordination">Edge Coordination</string>
+    <string name="spec_refresh_schedule">Refresh Schedule</string>
+    <string name="spec_refresh_schedule_value">5-min automatic cadence</string>
+    <string name="market_data_default">Market Data</string>
+
+    <!-- History & Chart -->
+    <string name="history_section_title">MARKET HISTORY</string>
+    <string name="history_subtitle_points_hourly">%1$s verified hourly points</string>
+    <string name="history_subtitle_points_daily">%1$s verified daily points</string>
+    <string name="history_subtitle_default">Verified historical edge capture</string>
+    <string name="history_badge_cached">CACHED</string>
+    <string name="history_badge_partial">PARTIAL RANGE</string>
+    <string name="history_badge_live_trend">LIVE TREND</string>
+    <string name="history_badge_accumulating">ACCUMULATING</string>
+    <string name="history_label_latest">LATEST OBSERVATION</string>
+    <string name="history_label_inspecting_session">INSPECTING (CURRENT SESSION)</string>
+    <string name="history_label_inspecting">INSPECTING</string>
+    <string name="history_delta_in_range">%1$s in range</string>
+    <string name="history_delta_suffix">in range</string>
+    <string name="history_retrieving">Retrieving verified historical points…</string>
+    <string name="history_tracking_title">Tracking Baseline Observation</string>
+    <string name="history_tracking_desc">HAWKLYX records verified market observations on the 5-minute edge cadence. A live historical area chart renders automatically as subsequent genuine data points are captured.</string>
+    <string name="history_initial_quote">Initial Quote</string>
+    <string name="history_collection_started">Collection Started</string>
+    <string name="history_market_as_of">Market As Of</string>
     <string name="history_range_7d_label">7D TREND</string>
+    <string name="history_range_7d_summary">7D: %1$s</string>
     <string name="history_accumulating">Accumulating history</string>
-    <string name="history_loading">Syncing market history...</string>
+    <string name="history_loading">Syncing market history…</string>
+    <string name="history_loading_7d">Retrieving 7-day hourly market history…</string>
     <string name="history_no_data">No historical points recorded</string>
+    <string name="history_one_point_note">1 of 2 observations recorded • Trend curve requires 2 points</string>
+    <string name="history_no_data_note">Awaiting historical observations from edge service</string>
     <string name="history_stale_note">Offline • Showing cached 7D trend</string>
     <string name="history_empty_note">Requires at least 2 historical points</string>
+    <string name="chart_low_short">L: %1$s</string>
+    <string name="chart_high_short">H: %1$s</string>
+    <string name="chart_low_label">L:</string>
+    <string name="chart_high_label">H:</string>
+    <string name="chart_open_short">O: %1$s</string>
+    <string name="chart_close_short">C: %1$s</string>
+
+    <!-- Widgets -->
+    <string name="widget_name">HAWKLYX Market Snapshot</string>
+    <string name="widget_description">Compact Brent crude oil price snapshot with automatic updates</string>
+    <string name="widget_snapshot_name">HAWKLYX Market Snapshot</string>
+    <string name="widget_snapshot_description">Compact Brent crude oil price snapshot with automatic updates</string>
+    <string name="widget_intelligence_name">HAWKLYX Market Intelligence</string>
+    <string name="widget_intelligence_description">Brent crude price and authentic 7-day historical market trend chart</string>
+    <string name="tap_to_refresh">Refresh cached price</string>
+    <string name="widget_observed_time">Observed: %1$s</string>
+    <string name="widget_recently">Recently</string>
+    <string name="widget_cadence_5m">5M CADENCE</string>
+    <string name="widget_cadence_last_close">LAST CLOSE</string>
+    <string name="widget_cadence_cached">CACHED</string>
+    <string name="widget_cadence_offline">OFFLINE</string>
+    <string name="widget_cadence_daily_limit">DAILY LIMIT</string>
+    <string name="widget_cadence_pending">PENDING</string>
+
+    <!-- About Screen -->
+    <string name="about_purpose_title">PURPOSE &amp; PHILOSOPHY</string>
+    <string name="about_purpose_p1">HAWKLYX is a dedicated financial monitor engineered for rapid, glanceable awareness of global Brent crude oil prices.</string>
+    <string name="about_purpose_p2">Built on the philosophy of Minimal Precision, the experience prioritizes the home-screen widget as the primary interface, eliminating dashboard bloat, ads, tracking, and speculative clutter.</string>
+
+    <string name="about_widget_title">HOME-SCREEN WIDGET</string>
+    <string name="about_widget_desc">HAWKLYX provides an ultra-low-overhead 3×2 Android home-screen widget for instant, glanceable Brent crude monitoring directly from your launcher.</string>
+    <string name="about_widget_howto_label">How to add the widget</string>
+    <string name="about_widget_howto_desc">Long-press your home screen, select Widgets, locate HAWKLYX, and place the 3×2 widget.</string>
+
+    <string name="about_architecture_title">EDGE ARCHITECTURE &amp; SECURITY</string>
+    <string name="about_architecture_p1">HAWKLYX enforces a zero-trust client model. Neither the Android app nor the widget stores API tokens or upstream keys.</string>
+    <string name="about_architecture_p2">Requests route through a resilient Cloudflare Worker coordinated by a Durable Object. The coordinator manages an authorized multi-account pool, request coalescing, strict price sanity bounds ($10 to $250/bbl), and fail-closed security.</string>
+
+    <string name="about_cadence_title">REFRESH CADENCE &amp; QUOTA POLICIES</string>
+    <string name="about_background_cadence_label">Background Cadence</string>
+    <string name="about_background_cadence_value">5-minute schedule</string>
+    <string name="about_offline_fallback_label">Offline Fallback</string>
+    <string name="about_offline_fallback_value">Last-known-good persistence</string>
+
+    <string name="about_links_title">DEVELOPER &amp; PROJECT LINKS</string>
+    <string name="about_links_desc">Explore the creator\'s portfolio and the open-source GitHub repository below:</string>
+    <string name="cd_open_in_browser">Open %1$s in browser</string>
+    <string name="cd_open_provider_website">Open %1$s website</string>
+
+    <string name="about_system_specs_title">SYSTEM SPECIFICATIONS</string>
+    <string name="spec_app_version">Application Version</string>
+    <string name="spec_app_id">Application ID</string>
+    <string name="spec_target_sdk">Target Android SDK</string>
+    <string name="spec_min_sdk">Minimum Android SDK</string>
+    <string name="spec_market_data_provider">Market Data Provider</string>
 </resources>

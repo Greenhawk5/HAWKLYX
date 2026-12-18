@@ -27,7 +27,7 @@ object HawklyxTimeUtils {
         if (isoString.isNullOrBlank()) return "--:--:--"
         return try {
             val instant = Instant.parse(isoString)
-            val formatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
                 .withZone(zone)
             formatter.format(instant)
         } catch (_: Exception) {
@@ -46,7 +46,7 @@ object HawklyxTimeUtils {
         if (isoString.isNullOrBlank()) return "--:--"
         return try {
             val instant = Instant.parse(isoString)
-            val formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
                 .withZone(zone)
             formatter.format(instant)
         } catch (_: Exception) {
@@ -64,7 +64,7 @@ object HawklyxTimeUtils {
         if (epochMs <= 0L) return "--:--"
         return try {
             val instant = Instant.ofEpochMilli(epochMs)
-            val formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
                 .withZone(zone)
             formatter.format(instant)
         } catch (_: Exception) {
@@ -83,7 +83,7 @@ object HawklyxTimeUtils {
         if (isoString.isNullOrBlank()) return "Awaiting sync"
         return try {
             val instant = Instant.parse(isoString)
-            val formatter = DateTimeFormatter.ofPattern("MMM dd, HH:mm", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("MMM dd, HH:mm", Locale.US)
                 .withZone(zone)
             formatter.format(instant)
         } catch (_: Exception) {
@@ -101,7 +101,7 @@ object HawklyxTimeUtils {
         if (epochMs <= 0L) return ""
         return try {
             val instant = Instant.ofEpochMilli(epochMs)
-            val formatter = DateTimeFormatter.ofPattern("MMM dd, HH:mm", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("MMM dd, HH:mm", Locale.US)
                 .withZone(zone)
             formatter.format(instant)
         } catch (_: Exception) {
@@ -119,7 +119,7 @@ object HawklyxTimeUtils {
         if (epochMs <= 0L) return ""
         return try {
             val instant = Instant.ofEpochMilli(epochMs)
-            val formatter = DateTimeFormatter.ofPattern("EEE, MMM dd, yyyy", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("EEE, MMM dd, yyyy", Locale.US)
                 .withZone(zone)
             formatter.format(instant)
         } catch (_: Exception) {

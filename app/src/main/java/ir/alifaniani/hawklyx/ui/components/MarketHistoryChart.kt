@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +48,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.alifaniani.hawklyx.R
 import ir.alifaniani.hawklyx.data.model.BrentPriceObservation
 import ir.alifaniani.hawklyx.data.model.DataFreshnessStatus
 import ir.alifaniani.hawklyx.data.model.HistoricalObservationPoint
@@ -76,7 +81,10 @@ import ir.alifaniani.hawklyx.ui.theme.HawklyxTextSecondary
 import ir.alifaniani.hawklyx.domain.BrentMarketCalendar
 import ir.alifaniani.hawklyx.domain.HawklyxPriceColorResolver
 import ir.alifaniani.hawklyx.domain.PriceDirection
+import ir.alifaniani.hawklyx.util.HawklyxLocaleManager
 import ir.alifaniani.hawklyx.util.HawklyxTimeUtils
+import ir.alifaniani.hawklyx.util.LocalAppLanguage
+import ir.alifaniani.hawklyx.util.appString
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -126,6 +134,7 @@ fun MarketHistoryChart(
     val points = historyData?.points ?: emptyList()
     val summary = historyData?.summary
     val selectedRange = historyUiState.selectedRange
+    val isRtl = LocalAppLanguage.current.isRtl
 
     val currentPriceColor = MarketHistoryPriceColorResolver.resolve(
         observation = currentObservation,
@@ -149,24 +158,31 @@ fun MarketHistoryChart(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
-                    text = "MARKET HISTORY",
+                    text = appString(R.string.history_section_title),
                     style = MaterialTheme.typography.labelLarge.copy(
-                        letterSpacing = 1.sp,
+                        letterSpacing = if (isRtl) 0.sp else 1.sp,
                         fontWeight = FontWeight.Bold,
                         color = HawklyxTextSecondary
                     )
                 )
                 Text(
                     text = if (points.size >= 2) {
-                        "${points.size} verified ${if (historyData?.resolution == "daily") "daily" else "hourly"} points"
+                        val resId = if (historyData?.resolution == "daily") {
+                            R.string.history_subtitle_points_daily
+                        } else {
+                            R.string.history_subtitle_points_hourly
+                        }
+                        appString(resId, points.size.toString())
                     } else {
-                        "Verified historical edge capture"
+                        appString(R.string.history_subtitle_default)
                     },
                     style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted)
                 )
             }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             // Status Badge
             HistoryStatusBadge(
@@ -259,39 +275,41 @@ private fun HistoryRangeSelector(
     selectedRange: HistoryRange,
     onSelectRange: (HistoryRange) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(HawklyxSurfaceVariant)
-            .border(1.dp, HawklyxBorder, RoundedCornerShape(10.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        HistoryRange.entries.forEach { range ->
-            val isSelected = (range == selectedRange)
-            val containerColor = if (isSelected) HawklyxButtonEmeraldContainer else Color.Transparent
-            val borderColor = if (isSelected) HawklyxButtonEmeraldBorder else Color.Transparent
-            val textColor = if (isSelected) HawklyxEmerald else HawklyxTextMuted
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(HawklyxSurfaceVariant)
+                .border(1.dp, HawklyxBorder, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            HistoryRange.entries.forEach { range ->
+                val isSelected = (range == selectedRange)
+                val containerColor = if (isSelected) HawklyxButtonEmeraldContainer else Color.Transparent
+                val borderColor = if (isSelected) HawklyxButtonEmeraldBorder else Color.Transparent
+                val textColor = if (isSelected) HawklyxEmerald else HawklyxTextMuted
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(containerColor)
-                    .border(1.dp, borderColor, RoundedCornerShape(7.dp))
-                    .clickable { onSelectRange(range) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = range.label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = textColor,
-                        fontSize = 11.sp
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(containerColor)
+                        .border(1.dp, borderColor, RoundedCornerShape(7.dp))
+                        .clickable { onSelectRange(range) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = range.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = textColor,
+                            fontSize = 11.sp
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -305,21 +323,21 @@ private fun HistoryStatusBadge(
     hasPoints: Boolean,
     resolvedColor: Color = HawklyxEmerald
 ) {
-    val (badgeText, badgeBg, badgeBorder, badgeColor) = when {
+    val (badgeTextRes, badgeBg, badgeBorder, badgeColor) = when {
         isStale -> Quad(
-            "CACHED",
+            R.string.history_badge_cached,
             HawklyxButtonClosedContainer,
             HawklyxButtonClosedBorder,
             HawklyxAmber
         )
         isMarketClosed -> Quad(
-            "MARKET CLOSED",
+            R.string.status_market_closed,
             HawklyxButtonClosedContainer,
             HawklyxButtonClosedBorder,
             HawklyxButtonClosedContent
         )
         isPartial -> Quad(
-            "PARTIAL RANGE",
+            R.string.history_badge_partial,
             HawklyxSurfaceVariant,
             HawklyxBorder,
             HawklyxTextSecondary
@@ -332,14 +350,14 @@ private fun HistoryStatusBadge(
                 else -> Pair(HawklyxSurfaceVariant, HawklyxBorder)
             }
             Quad(
-                "LIVE TREND",
+                R.string.history_badge_live_trend,
                 bg,
                 border,
                 resolvedColor
             )
         }
         else -> Quad(
-            "ACCUMULATING",
+            R.string.history_badge_accumulating,
             HawklyxSurfaceVariant,
             HawklyxBorder,
             HawklyxTextMuted
@@ -362,7 +380,7 @@ private fun HistoryStatusBadge(
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = badgeText,
+            text = appString(badgeTextRes),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Bold,
                 color = badgeColor,
@@ -577,37 +595,95 @@ private fun ActiveHistoryCanvasChart(
         }
     }
 
-    // 3. Price & Date Bounds Footer
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val firstDate = points.firstOrNull()?.timestampMs ?: 0L
-        val lastDate = points.lastOrNull()?.timestampMs ?: 0L
+    // 3. Price & Date Bounds Footer (keep dates LTR to align with left-to-right plot axis)
+    val isRtl = LocalAppLanguage.current.isRtl
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val firstDate = points.firstOrNull()?.timestampMs ?: 0L
+            val lastDate = points.lastOrNull()?.timestampMs ?: 0L
 
-        Text(
-            text = formatBoundDate(firstDate, range),
-            style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 11.sp)
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "L: $%.2f".format(minPrice),
-                style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 11.sp)
+                text = formatBoundDate(firstDate, range),
+                style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 10.5.sp),
+                maxLines = 1,
+                softWrap = false
             )
+
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = appString(R.string.chart_low_label),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HawklyxTextMuted,
+                                fontSize = if (isRtl) 10.sp else 11.sp,
+                                letterSpacing = if (isRtl) 0.sp else 0.3.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = String.format(Locale.US, "$%.2f", minPrice),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HawklyxTextMuted,
+                                fontSize = if (isRtl) 10.sp else 11.sp,
+                                letterSpacing = 0.sp,
+                                textDirection = TextDirection.Ltr
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = appString(R.string.chart_high_label),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HawklyxTextMuted,
+                                fontSize = if (isRtl) 10.sp else 11.sp,
+                                letterSpacing = if (isRtl) 0.sp else 0.3.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = String.format(Locale.US, "$%.2f", maxPrice),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HawklyxTextMuted,
+                                fontSize = if (isRtl) 10.sp else 11.sp,
+                                letterSpacing = 0.sp,
+                                textDirection = TextDirection.Ltr
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
             Text(
-                text = "H: $%.2f".format(maxPrice),
-                style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 11.sp)
+                text = formatBoundDate(lastDate, range),
+                style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 10.5.sp),
+                maxLines = 1,
+                softWrap = false
             )
         }
-
-        Text(
-            text = formatBoundDate(lastDate, range),
-            style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 11.sp)
-        )
     }
 }
 
@@ -623,12 +699,13 @@ private fun InspectionSummaryHeader(
 ) {
     if (activePoint == null) return
 
+    val isRtl = LocalAppLanguage.current.isRtl
     val displayPriceColor = currentPriceColor
 
     val statusLabel = when {
-        !isScrubbing -> "LATEST OBSERVATION"
-        isCurrentSessionPoint -> "INSPECTING (CURRENT SESSION)"
-        else -> "INSPECTING"
+        !isScrubbing -> appString(R.string.history_label_latest)
+        isCurrentSessionPoint -> appString(R.string.history_label_inspecting_session)
+        else -> appString(R.string.history_label_inspecting)
     }
 
     val statusLabelColor = when {
@@ -644,30 +721,59 @@ private fun InspectionSummaryHeader(
         ) {
             // Price & Delta Column
             Column {
-                Text(
-                    text = activePoint.formatted,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = displayPriceColor,
-                        fontSize = 24.sp
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = activePoint.formatted,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = displayPriceColor,
+                            fontSize = 24.sp
+                        )
                     )
-                )
+                }
 
                 if (summary != null) {
                     val deltaAbs = summary.changeAbsolute
                     val deltaPct = summary.changePercent
                     val isPositive = deltaAbs >= 0.0
                     val deltaColor = if (isPositive) HawklyxEmerald else HawklyxRed
-                    val deltaPrefix = if (isPositive) "+" else ""
-
-                    Text(
-                        text = "$deltaPrefix$%.2f ($deltaPrefix$%.2f%%) in range".format(deltaAbs, deltaPct),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = deltaColor,
-                            fontSize = 12.sp
-                        )
+                    val sign = if (isPositive) "+" else "-"
+                    val deltaStr = String.format(
+                        Locale.US,
+                        "%s$%.2f (%s%.2f%%)",
+                        sign,
+                        kotlin.math.abs(deltaAbs),
+                        sign,
+                        kotlin.math.abs(deltaPct)
                     )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = deltaStr,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = deltaColor,
+                                fontSize = 12.sp,
+                                textDirection = TextDirection.Ltr
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = appString(R.string.history_delta_suffix),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = deltaColor,
+                                fontSize = 12.sp,
+                                letterSpacing = if (isRtl) 0.sp else 0.2.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
@@ -679,56 +785,60 @@ private fun InspectionSummaryHeader(
                         fontWeight = FontWeight.Bold,
                         color = statusLabelColor,
                         fontSize = 10.sp,
-                        letterSpacing = 0.5.sp
+                        letterSpacing = if (isRtl) 0.sp else 0.5.sp
                     )
                 )
-                Text(
-                    text = formatInspectionTimestamp(activePoint.timestampMs, isDaily),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = HawklyxTextSecondary,
-                        fontWeight = FontWeight.Medium
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = formatInspectionTimestamp(activePoint.timestampMs, isDaily),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = HawklyxTextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
                     )
-                )
+                }
             }
         }
 
         // Daily OHLC details (if active point is a daily aggregate)
         if (isDaily && activePoint.isDailyAggregate) {
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(HawklyxSurfaceVariant)
-                    .border(1.dp, HawklyxBorder, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "O: $%.2f".format(activePoint.open),
-                    style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextSecondary, fontSize = 10.sp)
-                )
-                Text(
-                    text = "H: $%.2f".format(activePoint.high),
-                    style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextSecondary, fontSize = 10.sp)
-                )
-                Text(
-                    text = "L: $%.2f".format(activePoint.low),
-                    style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextSecondary, fontSize = 10.sp)
-                )
-                Text(
-                    text = "C: $%.2f".format(activePoint.close),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = currentPriceColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
-                    )
-                )
-                if (activePoint.sampleCount != null) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(HawklyxSurfaceVariant)
+                        .border(1.dp, HawklyxBorder, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = "(${activePoint.sampleCount}h)",
-                        style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 10.sp)
+                        text = appString(R.string.chart_open_short, String.format(Locale.US, "$%.2f", activePoint.open)),
+                        style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextSecondary, fontSize = 10.sp)
                     )
+                    Text(
+                        text = appString(R.string.chart_high_short, String.format(Locale.US, "$%.2f", activePoint.high)),
+                        style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextSecondary, fontSize = 10.sp)
+                    )
+                    Text(
+                        text = appString(R.string.chart_low_short, String.format(Locale.US, "$%.2f", activePoint.low)),
+                        style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextSecondary, fontSize = 10.sp)
+                    )
+                    Text(
+                        text = appString(R.string.chart_close_short, String.format(Locale.US, "$%.2f", activePoint.close)),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = currentPriceColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    )
+                    if (activePoint.sampleCount != null) {
+                        Text(
+                            text = "(${activePoint.sampleCount}h)",
+                            style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted, fontSize = 10.sp)
+                        )
+                    }
                 }
             }
         }
@@ -769,7 +879,7 @@ private fun HistoryLoadingState() {
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Retrieving verified historical points...",
+                text = appString(R.string.history_retrieving),
                 style = MaterialTheme.typography.bodyMedium.copy(color = HawklyxTextSecondary, fontSize = 12.sp)
             )
         }
@@ -782,6 +892,7 @@ private fun AccumulatingHistoryState(
     collectionStartDate: String?,
     priceColor: Color = HawklyxEmerald
 ) {
+    val isRtl = LocalAppLanguage.current.isRtl
     val infiniteTransition = rememberInfiniteTransition(label = "pulse_node")
     val pulseAlpha by infiniteTransition.animateFloat(
         initialValue = 0.35f,
@@ -811,7 +922,7 @@ private fun AccumulatingHistoryState(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "Tracking Baseline Observation",
+                text = appString(R.string.history_tracking_title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = HawklyxTextPrimary
@@ -822,10 +933,10 @@ private fun AccumulatingHistoryState(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "HAWKLYX records verified market observations at each 15-minute edge cadence. A live historical area chart renders automatically as subsequent genuine data points are captured.",
+            text = appString(R.string.history_tracking_desc),
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 12.sp,
-                lineHeight = 18.sp,
+                lineHeight = if (isRtl) 20.sp else 18.sp,
                 color = HawklyxTextSecondary
             )
         )
@@ -839,35 +950,44 @@ private fun AccumulatingHistoryState(
         ) {
             Column {
                 Text(
-                    text = "Initial Quote",
+                    text = appString(R.string.history_initial_quote),
                     style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted)
                 )
-                Text(
-                    text = currentObservation?.formatted ?: "$--.--",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = priceColor
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = currentObservation?.formatted ?: "$--.--",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = priceColor
+                        )
                     )
-                )
+                }
             }
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = if (collectionStartDate != null) "Collection Started" else "Market As Of",
+                    text = if (collectionStartDate != null) {
+                        appString(R.string.history_collection_started)
+                    } else {
+                        appString(R.string.history_market_as_of)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(color = HawklyxTextMuted)
                 )
-                val timeString = if (collectionStartDate != null) {
-                    HawklyxTimeUtils.formatIsoToDateTime(collectionStartDate)
+                val rawDate = collectionStartDate ?: currentObservation?.asOf
+                val timeString = if (rawDate.isNullOrBlank()) {
+                    appString(R.string.msg_awaiting_first_sync)
                 } else {
-                    HawklyxTimeUtils.formatIsoToDateTime(currentObservation?.asOf)
+                    HawklyxTimeUtils.formatIsoToDateTime(rawDate)
                 }
-                Text(
-                    text = timeString,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        color = HawklyxTextPrimary
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = timeString,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            color = HawklyxTextPrimary
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -887,7 +1007,7 @@ private fun formatBoundDate(
             HistoryRange.ONE_MONTH -> "MMM dd"
             HistoryRange.SIX_MONTHS, HistoryRange.ONE_YEAR -> "MMM yyyy"
         }
-        val formatter = DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
+        val formatter = DateTimeFormatter.ofPattern(pattern, Locale.US)
             .withZone(zone)
         formatter.format(instant)
     } catch (_: Exception) {
@@ -904,7 +1024,7 @@ private fun formatInspectionTimestamp(
     return try {
         val instant = Instant.ofEpochMilli(millis)
         val pattern = if (isDaily) "EEE, MMM dd, yyyy" else "MMM dd, HH:mm"
-        val formatter = DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
+        val formatter = DateTimeFormatter.ofPattern(pattern, Locale.US)
             .withZone(zone)
         formatter.format(instant)
     } catch (_: Exception) {

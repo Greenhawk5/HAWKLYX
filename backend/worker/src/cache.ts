@@ -16,7 +16,7 @@ export class CacheManager {
   public cooldownIntervalMs: number;
 
   constructor(config: CacheConfig = {}) {
-    this.freshnessIntervalMs = (config.freshnessIntervalMinutes ?? 15) * 60 * 1000;
+    this.freshnessIntervalMs = (config.freshnessIntervalMinutes ?? 5) * 60 * 1000;
     this.cooldownIntervalMs = (config.cooldownSeconds ?? 180) * 1000;
   }
 
@@ -32,6 +32,17 @@ export class CacheManager {
     return this.lastObservation;
   }
 
+  /** Returns a response copy whose freshness reflects its current cache age. */
+  public getObservationForResponse(nowMs: number = Date.now()): ValidatedObservation | null {
+    const observation = this.lastKnownGood || this.lastObservation;
+    if (!observation) return null;
+    const ageMs = this.lastSuccessfulFetchMs === null ? Infinity : nowMs - this.lastSuccessfulFetchMs;
+    const staleByAge = ageMs < 0 || ageMs > this.freshnessIntervalMs;
+    return staleByAge && !observation.is_stale
+      ? { ...observation, is_stale: true }
+      : observation;
+  }
+
   public getLastSuccessfulFetchMs(): number | null {
     return this.lastSuccessfulFetchMs;
   }
@@ -44,8 +55,10 @@ export class CacheManager {
   /**
    * Returns true if a known-good observation exists within the freshness window,
    * and is not marked stale/synthetic.
+   * `jitterToleranceMs` reduces the effective window (e.g., for Cron triggers so a
+   * 2-second fetch delay at T=0 never causes the T+5m scheduled tick to be skipped).
    */
-  public isFresh(nowMs: number = Date.now()): boolean {
+  public isFresh(nowMs: number = Date.now(), jitterToleranceMs: number = 0): boolean {
     if (!this.lastKnownGood || !this.lastSuccessfulFetchMs) {
       return false;
     }
@@ -53,7 +66,8 @@ export class CacheManager {
       return false;
     }
     const age = nowMs - this.lastSuccessfulFetchMs;
-    return age <= this.freshnessIntervalMs;
+    const effectiveWindowMs = Math.max(0, this.freshnessIntervalMs - jitterToleranceMs);
+    return age >= 0 && age <= effectiveWindowMs;
   }
 
   /**
@@ -72,16 +86,33 @@ export class CacheManager {
   }
 
   /**
-   * Stores an observation safely:
-   * Stale or synthetic observations do NOT overwrite the last known-good valid observation.
+   * Checks whether a candidate observation has a strictly older source timestamp (as_of)
+   * than the currently stored lastKnownGood observation.
    */
-  public storeObservation(obs: ValidatedObservation, nowMs: number = Date.now()): void {
-    this.lastObservation = obs;
+  public isOlderThanLastKnownGood(obs: ValidatedObservation): boolean {
+    if (!this.lastKnownGood?.as_of || !obs.as_of) return false;
+    const candidateMs = Date.parse(obs.as_of);
+    const existingMs = Date.parse(this.lastKnownGood.as_of);
+    if (!Number.isFinite(candidateMs) || !Number.isFinite(existingMs)) return false;
+    return candidateMs < existingMs;
+  }
+
+  /**
+   * Stores an observation safely:
+   * - Stale or synthetic observations do NOT overwrite the last known-good valid observation.
+   * - Observations with an older source timestamp (as_of) NEVER overwrite a newer valid price.
+   */
+  public storeObservation(obs: ValidatedObservation, nowMs: number = Date.now()): boolean {
     this.lastUpstreamAttemptMs = nowMs;
+    if (this.isOlderThanLastKnownGood(obs)) {
+      return false;
+    }
+    this.lastObservation = obs;
     if (!obs.is_stale && !obs.is_synthetic) {
       this.lastKnownGood = obs;
       this.lastSuccessfulFetchMs = nowMs;
     }
+    return true;
   }
 
   public hydrate(state: {

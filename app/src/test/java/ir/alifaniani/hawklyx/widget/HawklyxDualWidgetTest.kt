@@ -329,7 +329,7 @@ class HawklyxDualWidgetTest {
             isMarketOpen = true,
             isRefreshing = false
         )
-        assertEquals("15M CADENCE", openTheme.cadencePillText)
+        assertEquals("5M CADENCE", openTheme.cadencePillText)
 
         val closedTheme = WidgetThemeResolver.resolve(
             status = DataFreshnessStatus.MARKET_CLOSED,
@@ -460,42 +460,16 @@ class HawklyxDualWidgetTest {
     }
 
     @Test
-    fun widgetPendingIntents_haveDistinctActionsAndNonOverlappingRequestCodes() {
-        // Body tap vs Refresh button must have completely distinct actions
-        assertFalse(
-            "ACTION_OPEN_FROM_WIDGET must differ from ACTION_REFRESH",
-            HawklyxWidgetProvider.ACTION_OPEN_FROM_WIDGET == HawklyxWidgetProvider.ACTION_REFRESH
-        )
-
-        // Snapshot open request code must not overlap with Snapshot refresh request codes
-        assertTrue(
-            HawklyxWidgetProvider.REQUEST_CODE_OPEN_SNAPSHOT < HawklyxWidgetProvider.REQUEST_CODE_REFRESH_SNAPSHOT_BASE
-        )
-
-        // Intelligence open request code must not overlap with Intelligence refresh request codes
-        assertTrue(
-            HawklyxIntelligenceWidgetProvider.REQUEST_CODE_OPEN_INTELLIGENCE < HawklyxIntelligenceWidgetProvider.REQUEST_CODE_REFRESH_INTELLIGENCE_BASE
-        )
-
+    fun widgetPendingIntents_haveDistinctOpenRequestCodes() {
         // Snapshot and Intelligence must have separate open request codes
         assertFalse(
             "Snapshot and Intelligence open request codes must be distinct",
             HawklyxWidgetProvider.REQUEST_CODE_OPEN_SNAPSHOT == HawklyxIntelligenceWidgetProvider.REQUEST_CODE_OPEN_INTELLIGENCE
         )
-
-        // Snapshot and Intelligence refresh base codes must be non-overlapping
-        assertTrue(
-            HawklyxWidgetProvider.REQUEST_CODE_REFRESH_SNAPSHOT_BASE != HawklyxIntelligenceWidgetProvider.REQUEST_CODE_REFRESH_INTELLIGENCE_BASE
-        )
     }
 
     @Test
-    fun dualWidgets_bothUseSameRefreshAction() {
-        assertEquals(
-            "Both widgets must use identical ACTION_REFRESH string for unified coordinator routing",
-            HawklyxWidgetProvider.ACTION_REFRESH,
-            HawklyxIntelligenceWidgetProvider.ACTION_REFRESH
-        )
+    fun dualWidgets_bothUseSameOpenAction() {
         assertEquals(
             "Both widgets must use identical ACTION_OPEN_FROM_WIDGET string for unified body tap routing",
             HawklyxWidgetProvider.ACTION_OPEN_FROM_WIDGET,
@@ -511,5 +485,125 @@ class HawklyxDualWidgetTest {
         assertTrue("Cooldown must be detected as active", isCooldownActive)
         val remainingSec = ((nextAllowed - now) / 1000).toInt().coerceAtLeast(1)
         assertEquals(90, remainingSec)
+    }
+
+    @Test
+    fun widgetRefreshPendingIntents_haveDistinctRequestCodesAndSharedAction() {
+        assertEquals(
+            "Both widgets must share ACTION_REFRESH",
+            HawklyxWidgetProvider.ACTION_REFRESH,
+            HawklyxIntelligenceWidgetProvider.ACTION_REFRESH
+        )
+        assertFalse(
+            "ACTION_REFRESH must differ from ACTION_OPEN_FROM_WIDGET",
+            HawklyxWidgetProvider.ACTION_REFRESH == HawklyxWidgetProvider.ACTION_OPEN_FROM_WIDGET
+        )
+        val refreshBasesDistinct =
+            HawklyxWidgetProvider.REQUEST_CODE_REFRESH_SNAPSHOT_BASE !=
+                HawklyxIntelligenceWidgetProvider.REQUEST_CODE_REFRESH_INTELLIGENCE_BASE
+        assertTrue("Refresh request code bases must be distinct", refreshBasesDistinct)
+        assertTrue(
+            "Refresh request codes must not collide with open request codes",
+            HawklyxWidgetProvider.REQUEST_CODE_REFRESH_SNAPSHOT_BASE >
+                HawklyxIntelligenceWidgetProvider.REQUEST_CODE_OPEN_INTELLIGENCE
+        )
+    }
+
+    @Test
+    fun widgetLocalCooldown_enforcesWindowAndHandlesClockSkew() {
+        val base = 1_771_460_000_000L
+        assertEquals(0, HawklyxWidgetCoordinator.calculateCooldownRemainingSeconds(base, 0L))
+        assertEquals(15, HawklyxWidgetCoordinator.calculateCooldownRemainingSeconds(base, base))
+        assertEquals(10, HawklyxWidgetCoordinator.calculateCooldownRemainingSeconds(base + 5_001L, base))
+        assertEquals(1, HawklyxWidgetCoordinator.calculateCooldownRemainingSeconds(base + 14_999L, base))
+        assertEquals(0, HawklyxWidgetCoordinator.calculateCooldownRemainingSeconds(base + 15_000L, base))
+        assertEquals(0, HawklyxWidgetCoordinator.calculateCooldownRemainingSeconds(base - 5_000L, base))
+    }
+
+    @Test
+    fun bothWidgetLayouts_includeCacheRefreshButton() {
+        val layoutPaths = listOf(
+            "hawklyx_widget_layout.xml",
+            "hawklyx_intelligence_widget_layout.xml"
+        )
+        for (name in layoutPaths) {
+            val file = listOf(
+                java.io.File("src/main/res/layout/$name"),
+                java.io.File("app/src/main/res/layout/$name")
+            ).firstOrNull { it.exists() }
+            assertNotNull("$name must exist", file)
+            val content = file!!.readText()
+            assertTrue("$name must define widget_btn_refresh", content.contains("@+id/widget_btn_refresh"))
+            assertTrue("$name must reference ic_refresh", content.contains("@drawable/ic_refresh"))
+            assertTrue("$name must reference tap_to_refresh", content.contains("@string/tap_to_refresh"))
+        }
+    }
+
+    @Test
+    fun widgetRefreshAnimation_hasEightDistinctBoundedFramesAndCheckIcon() {
+        val frames = HawklyxWidgetCoordinator.REFRESH_SPIN_FRAMES
+        assertEquals("Full 360° spin should use 8 distinct 45° frames", 8, frames.size)
+        assertEquals("All animation frame resources must be unique", 8, frames.toSet().size)
+        assertTrue(
+            "Animation frame interval must remain battery-friendly and bounded",
+            HawklyxWidgetCoordinator.ANIMATION_FRAME_INTERVAL_MS in 60L..200L
+        )
+        assertTrue(
+            "Animation max duration must stay bounded inside broadcast safety window",
+            HawklyxWidgetCoordinator.MAX_ANIMATION_DURATION_MS in 1_000L..8_000L
+        )
+        assertTrue(
+            "Success checkmark display must be brief",
+            HawklyxWidgetCoordinator.SUCCESS_CHECKMARK_DURATION_MS in 500L..2_000L
+        )
+        val checkFile = listOf(
+            java.io.File("src/main/res/drawable/ic_check.xml"),
+            java.io.File("app/src/main/res/drawable/ic_check.xml")
+        ).firstOrNull { it.exists() }
+        assertNotNull("ic_check.xml must exist", checkFile)
+        val expectedAngles = listOf("000", "045", "090", "135", "180", "225", "270", "315")
+        for (angle in expectedAngles) {
+            val frameFile = listOf(
+                java.io.File("src/main/res/drawable/ic_refresh_spin_$angle.xml"),
+                java.io.File("app/src/main/res/drawable/ic_refresh_spin_$angle.xml")
+            ).firstOrNull { it.exists() }
+            assertNotNull("ic_refresh_spin_$angle.xml must exist", frameFile)
+        }
+    }
+
+    @Test
+    fun widgetRefreshOutcome_mapsStatesAccurately() {
+        assertEquals(
+            HawklyxWidgetCoordinator.RefreshOutcome.SUCCESS_CHECK,
+            HawklyxWidgetCoordinator.resolveRefreshOutcome(
+                status = DataFreshnessStatus.FRESH,
+                hasObservation = true,
+                lastSyncSuccess = true
+            )
+        )
+        assertEquals(
+            HawklyxWidgetCoordinator.RefreshOutcome.FAILURE_IDLE,
+            HawklyxWidgetCoordinator.resolveRefreshOutcome(
+                status = DataFreshnessStatus.PROVIDER_UNAVAILABLE,
+                hasObservation = true,
+                lastSyncSuccess = false
+            )
+        )
+        assertEquals(
+            HawklyxWidgetCoordinator.RefreshOutcome.FAILURE_IDLE,
+            HawklyxWidgetCoordinator.resolveRefreshOutcome(
+                status = DataFreshnessStatus.NO_DATA,
+                hasObservation = false,
+                lastSyncSuccess = false
+            )
+        )
+        assertEquals(
+            HawklyxWidgetCoordinator.RefreshOutcome.NEUTRAL_IDLE,
+            HawklyxWidgetCoordinator.resolveRefreshOutcome(
+                status = DataFreshnessStatus.STALE,
+                hasObservation = true,
+                lastSyncSuccess = false
+            )
+        )
     }
 }

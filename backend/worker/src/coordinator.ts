@@ -3,12 +3,13 @@ import { AccountPoolManager, QuarantineReason } from "./account-pool";
 import { CacheManager } from "./cache";
 import { getMarketState } from "./market-calendar";
 import {
-  OilPriceProvider,
   ProviderAuthError,
+  ProviderForbiddenError,
   ProviderQuotaExhaustedError,
   ProviderRateLimitedError,
   ProviderServerError,
   ProviderValidationError,
+  TickerLayerProvider,
 } from "./provider";
 import {
   Env,
@@ -18,23 +19,29 @@ import {
   HistoricalDataPoint,
   HistorySummary,
   MarketStateInfo,
+  OperatorFetchOnceResult,
+  QuotaDiagnosticsResponse,
   ValidatedObservation,
 } from "./types";
 
+// Exposed through the authenticated operator diagnostic and safe structured
+// telemetry when Cloudflare reports an unavailable source revision.
+export const DIAGNOSTIC_BUILD_ID = "tickerlayer-5m-20261218-01";
+
 export class HawklyxCoordinator extends DurableObject<Env> {
-  private accountPool: AccountPoolManager;
+  private accountPool!: AccountPoolManager;
   private cacheManager: CacheManager;
-  private provider: OilPriceProvider;
+  private provider: TickerLayerProvider;
   private inFlightFetchPromise: Promise<{ body: HawklyxPriceResponse; status: number }> | null = null;
+  private operatorFetchInFlight = false;
   private initialized: Promise<void> | null = null;
   private nowProvider: (() => number) | null = null;
 
   constructor(ctx: DurableObjectState, env: Env, config: { now?: () => number } = {}) {
     super(ctx, env);
     this.nowProvider = config.now || null;
-    this.accountPool = new AccountPoolManager(env);
 
-    const freshnessMin = parseInt(env.DEFAULT_UPSTREAM_INTERVAL_MINUTES || "15", 10);
+    const freshnessMin = parseInt(env.DEFAULT_UPSTREAM_INTERVAL_MINUTES || "5", 10);
     const cooldownSec = parseInt(env.MANUAL_REFRESH_COOLDOWN_SECONDS || "180", 10);
     this.cacheManager = new CacheManager({
       freshnessIntervalMinutes: freshnessMin,
@@ -43,20 +50,32 @@ export class HawklyxCoordinator extends DurableObject<Env> {
 
     const sanityMin = parseFloat(env.PRICE_SANITY_MIN || "10");
     const sanityMax = parseFloat(env.PRICE_SANITY_MAX || "250");
-    this.provider = new OilPriceProvider({
+    const parsedSkew = parseInt(env.PRICE_CLOCK_SKEW_MS || "60000", 10);
+    const maxFutureSkewMs = Number.isSafeInteger(parsedSkew) && parsedSkew >= 0 && parsedSkew <= 5 * 60_000
+      ? parsedSkew
+      : 60_000;
+    this.provider = new TickerLayerProvider({
       sanityMinPrice: sanityMin,
       sanityMaxPrice: sanityMax,
       timeoutMs: 8000,
+      maxFutureSkewMs,
     });
 
-    if (this.ctx && typeof this.ctx.blockConcurrencyWhile === "function") {
-      this.initialized = this.ctx.blockConcurrencyWhile(async () => {
+    // Initialization can reset quota state and perform maintenance. Keep it
+    // lazy so the operator diagnostic RPC can inspect a cold DO without writes.
+  }
+
+  private ensureInitialized(): Promise<void> {
+    if (!this.initialized) {
+      // initStorage is synchronous (SQLite only), and this assignment occurs
+      // before yielding, so concurrent RPCs share one initialization promise.
+      this.initialized = Promise.resolve().then(() => {
+        this.accountPool = new AccountPoolManager(this.env);
+        this.accountPool.setNowProvider(() => new Date(this.getNow()));
         this.initStorage();
       });
-    } else {
-      this.initStorage();
-      this.initialized = Promise.resolve();
     }
+    return this.initialized;
   }
 
   public setNowProvider(fn: (() => number) | null): void {
@@ -92,6 +111,17 @@ export class HawklyxCoordinator extends DurableObject<Env> {
         key TEXT PRIMARY KEY,
         data TEXT NOT NULL,
         updated_at INTEGER NOT NULL
+      )
+    `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS operator_fetch_attempts (
+        operation_id TEXT PRIMARY KEY,
+        slot INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        provider_outcome TEXT NOT NULL,
+        provider_contacted INTEGER,
+        observation_timestamp TEXT,
+        created_at INTEGER NOT NULL
       )
     `);
     sql.exec(`
@@ -151,11 +181,34 @@ export class HawklyxCoordinator extends DurableObject<Env> {
     }
 
     const lastResetDay = systemMap.get("last_reset_day") || "";
+    const lastResetHour = systemMap.get("hourly_reset_key");
+    const lastResetMonth = systemMap.get("monthly_reset_key");
+    const parseUsageMap = (raw: string | undefined): Record<string, number> | undefined => {
+      if (!raw) return undefined;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+        return parsed as Record<string, number>;
+      } catch {
+        return undefined;
+      }
+    };
+    const hourlyUsageBySlot = parseUsageMap(systemMap.get("hourly_usage_json"));
+    const monthlyUsageBySlot = parseUsageMap(systemMap.get("monthly_usage_json"));
+    const parsedTotalUsedThisMonth = Number(systemMap.get("monthly_total_used") || 0);
+    const totalUsedThisMonth = Number.isSafeInteger(parsedTotalUsedThisMonth) && parsedTotalUsedThisMonth >= 0
+      ? parsedTotalUsedThisMonth
+      : 0;
     const automaticUsedToday = systemMap.get("automatic_used_today")
       ? parseInt(systemMap.get("automatic_used_today")!, 10)
       : 0;
     const manualUsedToday = systemMap.get("manual_used_today")
       ? parseInt(systemMap.get("manual_used_today")!, 10)
+      : 0;
+    const parsedProviderCooldown = Number(systemMap.get("provider_rate_limited_until") || 0);
+    const providerRateLimitedUntil = Number.isSafeInteger(parsedProviderCooldown) && parsedProviderCooldown > 0 &&
+      parsedProviderCooldown <= this.getNow() + 40 * 24 * 60 * 60 * 1000
+      ? parsedProviderCooldown
       : 0;
     const lastSuccessfulFetchMs = systemMap.get("last_successful_fetch_ms")
       ? parseInt(systemMap.get("last_successful_fetch_ms")!, 10)
@@ -208,6 +261,12 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       {
         automaticUsedToday,
         manualUsedToday,
+        providerRateLimitedUntil,
+        lastResetHour,
+        lastResetMonth,
+        hourlyUsageBySlot,
+        monthlyUsageBySlot,
+        totalUsedThisMonth,
       }
     );
 
@@ -223,6 +282,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
    * even if zero external HTTP requests are received around midnight UTC.
    */
   public async alarm(): Promise<void> {
+    await this.ensureInitialized();
     const nowMs = this.getNow();
     this.checkAndPersistDayReset(nowMs);
     this.generateDailyRollups(nowMs);
@@ -239,35 +299,62 @@ export class HawklyxCoordinator extends DurableObject<Env> {
 
   private checkAndPersistDayReset(nowMs: number = this.getNow()): void {
     const currentDay = new Date(nowMs).toISOString().slice(0, 10);
-    const previousDay = this.accountPool.getLastResetDay();
+    const storedResetDay = this.ctx?.storage?.sql
+      ? this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM system_state WHERE key = ?", "last_reset_day").toArray()[0]?.value
+      : undefined;
+    // When durable storage exists, its marker is authoritative. In particular,
+    // a missing row is an uninitialized persisted day and must trigger a reset;
+    // falling back to the newly constructed pool's current-day marker skips it.
+    const previousDay = this.ctx?.storage?.sql
+      ? (storedResetDay ?? "")
+      : this.accountPool.getLastResetDay();
 
     if (previousDay !== currentDay) {
+      console.info(JSON.stringify({
+        event: "quota_day_reset_started",
+        build_id: DIAGNOSTIC_BUILD_ID,
+        from_day: storedResetDay ?? null,
+        to_day: currentDay,
+      }));
+      if (this.ctx?.storage?.sql) {
+        const reset = () => {
+          const sql = this.ctx.storage.sql;
+          sql.exec("UPDATE account_usage SET used_today = 0, quarantined_until = CASE WHEN quarantine_reason = 'ACCOUNT_LIMIT' OR (quarantine_reason = 'EXHAUSTED' AND used_today >= ?) THEN NULL ELSE quarantined_until END, quarantine_reason = CASE WHEN quarantine_reason = 'ACCOUNT_LIMIT' OR (quarantine_reason = 'EXHAUSTED' AND used_today >= ?) THEN NULL ELSE quarantine_reason END", this.accountPool.dump().accounts[0]?.maxQuota || 300, this.accountPool.dump().accounts[0]?.maxQuota || 300);
+          sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "automatic_used_today", "0");
+          sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "manual_used_today", "0");
+          sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "last_reset_day", currentDay);
+        };
+        try {
+          this.ctx.storage.transactionSync(reset);
+        } catch {
+          console.error(JSON.stringify({
+            event: "quota_day_reset_failed",
+            build_id: DIAGNOSTIC_BUILD_ID,
+            to_day: currentDay,
+          }));
+          throw new Error("Atomic quota day reset failed");
+        }
+        const committedDay = this.ctx.storage.sql.exec<{ value: string }>(
+          "SELECT value FROM system_state WHERE key = ?", "last_reset_day"
+        ).toArray()[0]?.value;
+        if (committedDay !== currentDay) {
+          console.error(JSON.stringify({
+            event: "quota_day_reset_commit_unverified",
+            build_id: DIAGNOSTIC_BUILD_ID,
+            to_day: currentDay,
+          }));
+          throw new Error("Atomic quota day reset commit could not be verified");
+        }
+        console.info(JSON.stringify({
+          event: "quota_day_reset_committed",
+          build_id: DIAGNOSTIC_BUILD_ID,
+          to_day: currentDay,
+        }));
+      }
       this.accountPool.checkDayReset(new Date(nowMs));
       this.accountPool.setLastResetDay(currentDay);
 
       if (this.ctx?.storage?.sql) {
-        const sql = this.ctx.storage.sql;
-        sql.exec(
-          "INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)",
-          "last_reset_day",
-          currentDay
-        );
-        sql.exec(
-          "INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)",
-          "automatic_used_today",
-          "0"
-        );
-        sql.exec(
-          "INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)",
-          "manual_used_today",
-          "0"
-        );
-        sql.exec(`
-          UPDATE account_usage
-          SET used_today = 0,
-              quarantined_until = CASE WHEN quarantine_reason = 'EXHAUSTED' THEN NULL ELSE quarantined_until END,
-              quarantine_reason = CASE WHEN quarantine_reason = 'EXHAUSTED' THEN NULL ELSE quarantine_reason END
-        `);
         this.generateDailyRollups(nowMs);
         this.cleanupOldObservations(nowMs);
       }
@@ -278,16 +365,27 @@ export class HawklyxCoordinator extends DurableObject<Env> {
   private persistUsageStats(): void {
     if (!this.ctx?.storage?.sql) return;
     const sql = this.ctx.storage.sql;
+    const usage = this.accountPool.dump();
     sql.exec(
       "INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)",
       "automatic_used_today",
-      String(this.accountPool.getAutomaticUsedToday())
+      String(usage.automaticUsedToday)
     );
     sql.exec(
       "INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)",
       "manual_used_today",
-      String(this.accountPool.getManualUsedToday())
+      String(usage.manualUsedToday)
     );
+    sql.exec(
+      "INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)",
+      "provider_rate_limited_until",
+      String(usage.providerRateLimitedUntil)
+    );
+    sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "hourly_reset_key", usage.lastResetHour);
+    sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "hourly_usage_json", JSON.stringify(usage.hourlyUsageBySlot));
+    sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "monthly_reset_key", usage.lastResetMonth);
+    sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "monthly_usage_json", JSON.stringify(usage.monthlyUsageBySlot));
+    sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "monthly_total_used", String(usage.totalUsedThisMonth));
   }
 
   private persistAccountUpdate(slot: number): void {
@@ -304,6 +402,210 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       acc.quarantinedUntil,
       acc.quarantineReason || null
     );
+  }
+
+  private persistRequestAccounting(slot: number): void {
+    if (!this.ctx?.storage?.sql) return;
+    const acc = this.accountPool.dump().accounts.find((account) => account.slot === slot);
+    if (!acc) return;
+    const write = () => {
+      const usage = this.accountPool.dump();
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO account_usage (slot, used_today, last_used_at, quarantined_until, quarantine_reason) VALUES (?, ?, ?, ?, ?)",
+        acc.slot, acc.usedToday, acc.lastUsedAt, acc.quarantinedUntil, acc.quarantineReason || null
+      );
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "automatic_used_today", String(usage.automaticUsedToday));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "manual_used_today", String(usage.manualUsedToday));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "provider_rate_limited_until", String(usage.providerRateLimitedUntil));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "hourly_reset_key", usage.lastResetHour);
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "hourly_usage_json", JSON.stringify(usage.hourlyUsageBySlot));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "monthly_reset_key", usage.lastResetMonth);
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "monthly_usage_json", JSON.stringify(usage.monthlyUsageBySlot));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "monthly_total_used", String(usage.totalUsedThisMonth));
+    };
+    this.ctx.storage.transactionSync(write);
+  }
+
+  /**
+   * Performs one operator-authorized upstream attempt against exactly one
+   * selected slot. The operation ID is durably claimed before network I/O so a
+   * replay or DO restart can never repeat an ambiguous provider request.
+   */
+  public async handleOperatorPriceFetchOnce(slot: number, operationId: string): Promise<OperatorFetchOnceResult> {
+    if (!Number.isInteger(slot) || slot < 1 || slot > 5 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId) ||
+      !this.ctx?.storage?.sql) {
+      return {
+        operation_id: operationId, status: "rejected", reset_committed: false, persisted_utc_day: null, slot: null,
+        provider_contacted: false, provider_outcome: "not_attempted", rejection_reason: "invalid_request_or_storage_unavailable",
+        observation_timestamp: null,
+      };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const beforeDay = this.readPersistedResetDay();
+    await this.ensureInitialized();
+    const nowMs = this.getNow();
+    this.checkAndPersistDayReset(nowMs);
+    const currentDay = new Date(nowMs).toISOString().slice(0, 10);
+    const persistedDay = this.readPersistedResetDay();
+    const resetCommitted = beforeDay !== currentDay && persistedDay === currentDay;
+
+    if (this.inFlightFetchPromise || this.operatorFetchInFlight) {
+      return {
+        operation_id: operationId, status: "rejected", reset_committed: resetCommitted, persisted_utc_day: persistedDay,
+        slot, provider_contacted: false, provider_outcome: "not_attempted",
+        rejection_reason: "upstream_fetch_already_in_progress", observation_timestamp: null,
+      };
+    }
+
+    const prior = sql.exec<{
+      status: string;
+      provider_outcome: string;
+      provider_contacted: number | null;
+      observation_timestamp: string | null;
+    }>("SELECT status, provider_outcome, provider_contacted, observation_timestamp FROM operator_fetch_attempts WHERE operation_id = ?", operationId).toArray()[0];
+    if (prior) {
+      return {
+        operation_id: operationId, status: "already_used", reset_committed: resetCommitted, persisted_utc_day: persistedDay,
+        slot, provider_contacted: prior.provider_contacted === null ? null : Boolean(prior.provider_contacted),
+        provider_outcome: prior.status === "in_progress" ? "in_progress" : "already_completed",
+        rejection_reason: "operation_id_already_claimed", observation_timestamp: prior.observation_timestamp,
+      };
+    }
+
+    const account = this.accountPool.selectEligibleAccount(nowMs, "manual", slot);
+    const marketOpen = getMarketState(nowMs).is_open;
+    let rejectionReason: string | null = null;
+    if (!this.getCredentialForSlot(slot)?.trim()) rejectionReason = "slot_not_configured";
+    else if (!marketOpen) rejectionReason = "market_closed";
+    else if (this.cacheManager.isInCooldown(nowMs)) rejectionReason = "upstream_cooldown_active";
+    else if (!account) rejectionReason = "slot_not_eligible";
+
+    if (!account || rejectionReason) {
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "INSERT INTO operator_fetch_attempts (operation_id, slot, status, provider_outcome, provider_contacted, observation_timestamp, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          operationId, slot, "rejected", "not_attempted", 0, null, nowMs
+        );
+      });
+      console.info(JSON.stringify({
+        event: "operator_fetch_once_rejected", build_id: DIAGNOSTIC_BUILD_ID, operation_id: operationId, slot, reason: rejectionReason,
+      }));
+      return {
+        operation_id: operationId, status: "rejected", reset_committed: resetCommitted, persisted_utc_day: persistedDay,
+        slot, provider_contacted: false, provider_outcome: "not_attempted", rejection_reason: rejectionReason,
+        observation_timestamp: null,
+      };
+    }
+
+    // No await occurs between eligibility, operation claim, and accounting, so
+    // the DO cannot interleave another request into the one-shot reservation.
+    this.accountPool.recordRequest(slot, "manual", nowMs);
+    this.cacheManager.recordUpstreamAttempt(nowMs);
+    const accountState = this.accountPool.dump().accounts.find((item) => item.slot === slot)!;
+    const usage = this.accountPool.dump();
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "INSERT INTO operator_fetch_attempts (operation_id, slot, status, provider_outcome, provider_contacted, observation_timestamp, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        operationId, slot, "in_progress", "in_progress", null, null, nowMs
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO account_usage (slot, used_today, last_used_at, quarantined_until, quarantine_reason) VALUES (?, ?, ?, ?, ?)",
+        slot, accountState.usedToday, accountState.lastUsedAt, accountState.quarantinedUntil, accountState.quarantineReason || null
+      );
+      sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "automatic_used_today", String(usage.automaticUsedToday));
+      sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "manual_used_today", String(usage.manualUsedToday));
+      sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "provider_rate_limited_until", String(usage.providerRateLimitedUntil));
+      sql.exec("INSERT OR REPLACE INTO system_state (key, value) VALUES (?, ?)", "last_upstream_attempt_ms", String(nowMs));
+    });
+    this.persistCacheState();
+
+    console.info(JSON.stringify({
+      event: "operator_fetch_once_selected", build_id: DIAGNOSTIC_BUILD_ID, operation_id: operationId, slot, reset_committed: resetCommitted,
+    }));
+    console.info(JSON.stringify({
+      event: "operator_provider_contact_started", build_id: DIAGNOSTIC_BUILD_ID, operation_id: operationId, slot,
+    }));
+
+    this.operatorFetchInFlight = true;
+    let outcome: OperatorFetchOnceResult["provider_outcome"];
+    let observation: OperatorFetchOnceResult["observation"];
+    let observationTimestamp: string | null = null;
+    try {
+      const providerRequest = this.provider.fetchLatestBrentPrice(account.key, { redirect: "error", nowMs });
+      // The provider method has now invoked fetch() synchronously. Persist this
+      // before awaiting the network so a DO restart can report contact status.
+      sql.exec(
+        "UPDATE operator_fetch_attempts SET provider_contacted = ? WHERE operation_id = ?",
+        1, operationId
+      );
+      const fetched = await providerRequest;
+      const completedAt = this.getNow();
+      const stored = this.cacheManager.storeObservation(fetched, completedAt);
+      this.persistCacheState();
+      if (stored && !fetched.is_stale && !fetched.is_synthetic) this.recordHourlyObservation(fetched, completedAt);
+      outcome = !stored || fetched.is_stale || fetched.is_synthetic ? "stale_observation" : "success";
+      observationTimestamp = fetched.fetched_at;
+      observation = {
+        price: fetched.price, as_of: fetched.as_of, fetched_at: fetched.fetched_at,
+        is_stale: fetched.is_stale, is_synthetic: fetched.is_synthetic,
+      };
+    } catch (error: unknown) {
+      const failedAt = this.getNow();
+      if (error instanceof ProviderAuthError) {
+        outcome = "invalid_auth";
+        this.accountPool.markInvalidAuth(slot);
+        this.persistAccountUpdate(slot);
+      } else if (error instanceof ProviderForbiddenError) {
+        // HTTP 403 does not establish an invalid key; do not quarantine as INVALID_AUTH.
+        outcome = "provider_error";
+      } else if (error instanceof ProviderQuotaExhaustedError) {
+        outcome = "provider_quota";
+        this.accountPool.markExhausted(slot, error.resetTimeMs, failedAt);
+        this.persistAccountUpdate(slot);
+      } else if (error instanceof ProviderRateLimitedError) {
+        outcome = "rate_limited";
+        this.accountPool.markRateLimited(slot, error.retryAfterSeconds, failedAt, error.resetTimeMs);
+        this.accountPool.markProviderRateLimited(Math.max(failedAt + error.retryAfterSeconds * 1000, error.resetTimeMs || 0));
+        this.persistAccountUpdate(slot);
+        this.persistUsageStats();
+      } else if (error instanceof ProviderServerError) {
+        outcome = "provider_unavailable";
+      } else if (error instanceof ProviderValidationError) {
+        outcome = "invalid_response";
+      } else {
+        outcome = "provider_error";
+      }
+      this.cacheManager.recordUpstreamAttempt(failedAt);
+      this.persistCacheState();
+    } finally {
+      this.operatorFetchInFlight = false;
+    }
+
+    sql.exec(
+      "UPDATE operator_fetch_attempts SET status = ?, provider_outcome = ?, provider_contacted = ?, observation_timestamp = ? WHERE operation_id = ?",
+      "complete", outcome!, 1, observationTimestamp, operationId
+    );
+    console.info(JSON.stringify({
+      event: "operator_fetch_once_completed", build_id: DIAGNOSTIC_BUILD_ID, operation_id: operationId, slot, outcome: outcome!,
+      observation_timestamp: observationTimestamp,
+    }));
+    return {
+      operation_id: operationId, status: "attempted", reset_committed: resetCommitted, persisted_utc_day: this.readPersistedResetDay(),
+      slot, provider_contacted: true, provider_outcome: outcome!, rejection_reason: null,
+      observation_timestamp: observationTimestamp, ...(observation ? { observation } : {}),
+    };
+  }
+
+  private readPersistedResetDay(): string | null {
+    try {
+      return this.ctx?.storage?.sql?.exec<{ value: string }>(
+        "SELECT value FROM system_state WHERE key = ?", "last_reset_day"
+      ).toArray()[0]?.value || null;
+    } catch {
+      return null;
+    }
   }
 
   private persistCacheState(): void {
@@ -338,6 +640,271 @@ export class HawklyxCoordinator extends DurableObject<Env> {
         JSON.stringify(dump.lastKnownGood),
         dump.lastSuccessfulFetchMs || dump.lastUpstreamAttemptMs
       );
+    }
+  }
+
+  /**
+   * Reads only existing quota rows. This method intentionally does not await
+   * initialization or call AccountPool helpers: those may reset counters,
+   * expire cooldowns, or schedule maintenance as a side effect.
+   */
+  public async getQuotaDiagnostics(): Promise<QuotaDiagnosticsResponse> {
+    const nowMs = this.getNow();
+    const nowIso = new Date(nowMs).toISOString();
+    const currentUtcDay = nowIso.slice(0, 10);
+    const empty: QuotaDiagnosticsResponse = {
+      diagnostic_version: 1,
+      build_id: DIAGNOSTIC_BUILD_ID,
+      read_only: true,
+      observed_at: nowIso,
+      storage_status: "unavailable",
+      code_capabilities: {
+        persisted_reset_day_authority: true,
+        atomic_daily_reset: true,
+        atomic_request_accounting: true,
+      },
+      reset: {
+        persisted_utc_day: null,
+        current_utc_day: currentUtcDay,
+        reset_would_run_before_next_request: true,
+      },
+      counters: { automatic: 0, manual: 0, global_total: 0 },
+      provider_cooldown: { expires_at: null, active: false, stored_timestamp_valid: false },
+      accounts: [],
+      request_assessment: {
+        automatic: { rejected_before_upstream: true, rejection_reason: "persisted_state_unavailable", eligible_account_count: 0, selected_slot: null },
+        manual: { rejected_before_upstream: true, rejection_reason: "persisted_state_unavailable", eligible_account_count: 0, selected_slot: null },
+      },
+      default_price_request: {
+        request_class: "automatic",
+        forced: false,
+        cached_observation_present: false,
+        cache_is_fresh: false,
+        outcome: "state_unavailable",
+        upstream_call_would_be_attempted: false,
+        rejected_by_quota_before_upstream: true,
+        rejection_reason: "persisted_state_unavailable",
+      },
+    };
+
+    const sql = this.ctx?.storage?.sql;
+    if (!sql) return empty;
+
+    try {
+      const systemRows = sql.exec<{ key: string; value: string }>("SELECT key, value FROM system_state").toArray();
+      const system = new Map(systemRows.map((row) => [row.key, row.value]));
+      const persistedDay = system.get("last_reset_day") || null;
+      const resetPending = persistedDay !== currentUtcDay;
+      const storedAutomatic = Number(system.get("automatic_used_today") || 0);
+      const storedManual = Number(system.get("manual_used_today") || 0);
+      const automatic = Number.isSafeInteger(storedAutomatic) && storedAutomatic >= 0 ? storedAutomatic : 0;
+      const manual = Number.isSafeInteger(storedManual) && storedManual >= 0 ? storedManual : 0;
+
+      const rawCooldown = system.get("provider_rate_limited_until");
+      const parsedCooldown = rawCooldown ? Number(rawCooldown) : 0;
+      const cooldownValid = !rawCooldown || (
+        Number.isSafeInteger(parsedCooldown) && (parsedCooldown === 0 || (
+          parsedCooldown > 0 && parsedCooldown <= nowMs + 40 * 24 * 60 * 60 * 1000
+        ))
+      );
+      const providerCooldownUntil = cooldownValid ? parsedCooldown : 0;
+      const providerCooldownActive = providerCooldownUntil > nowMs;
+      const toIso = (timestamp: number | null): string | null =>
+        timestamp !== null && Number.isFinite(timestamp) && Math.abs(timestamp) <= 8.64e15
+          ? new Date(timestamp).toISOString()
+          : null;
+
+      const usageRows = sql.exec<{
+        slot: number;
+        used_today: number;
+        last_used_at: number | null;
+        quarantined_until: number | null;
+        quarantine_reason: string | null;
+      }>("SELECT slot, used_today, last_used_at, quarantined_until, quarantine_reason FROM account_usage").toArray();
+      const persistedAccounts = new Map(usageRows.map((row) => [row.slot, row]));
+      const observationRows = sql.exec<{ key: string; data: string; updated_at: number }>(
+        "SELECT key, data, updated_at FROM observations"
+      ).toArray();
+      const observationByKey = new Map(observationRows.map((row) => [row.key, row.data]));
+      const hasCachedObservation = [observationByKey.get("last_known_good"), observationByKey.get("last_observation")]
+        .some((serialized) => {
+          if (!serialized) return false;
+          try {
+            return Boolean(JSON.parse(serialized));
+          } catch {
+            return false;
+          }
+        });
+      let lastKnownGoodIsFresh = false;
+      const lastKnownGoodJson = observationByKey.get("last_known_good");
+      if (lastKnownGoodJson) {
+        try {
+          const observation = JSON.parse(lastKnownGoodJson) as Pick<ValidatedObservation, "is_stale" | "is_synthetic">;
+          const lastSuccessMs = Number(system.get("last_successful_fetch_ms") || 0);
+          const freshnessMs = this.safePositiveInt(this.env.DEFAULT_UPSTREAM_INTERVAL_MINUTES, 5) * 60 * 1000;
+          lastKnownGoodIsFresh = Boolean(lastSuccessMs) && !observation.is_stale && !observation.is_synthetic &&
+            nowMs - lastSuccessMs <= freshnessMs;
+        } catch {
+          lastKnownGoodIsFresh = false;
+        }
+      }
+      const lastAttemptMs = Number(system.get("last_upstream_attempt_ms") || 0);
+      const recentUpstreamCooldown = Number.isFinite(lastAttemptMs) &&
+        nowMs - lastAttemptMs < this.safePositiveInt(this.env.MANUAL_REFRESH_COOLDOWN_SECONDS, 180) * 1000;
+      const marketIsClosed = !getMarketState(nowMs).is_open;
+      const dailyAccountLimit = this.safePositiveInt(this.env.MAX_DAILY_QUOTA_PER_ACCOUNT, 300);
+      const globalBudget = this.safePositiveInt(this.env.GLOBAL_DAILY_BUDGET, 300);
+      const manualBudgetCap = this.safePositiveInt(this.env.MANUAL_BUDGET_CAP, 10);
+      const configuredSlots = [1, 2, 3, 4, 5].map((slot) => ({
+        slot,
+        configured: Boolean(this.getCredentialForSlot(slot)?.trim()),
+      }));
+      const knownReasons = new Set(["ACCOUNT_LIMIT", "PROVIDER_QUOTA", "RATE_LIMITED", "INVALID_AUTH", "DISABLED", "EXHAUSTED"]);
+
+      const accounts = configuredSlots.map(({ slot, configured }) => {
+        const row = persistedAccounts.get(slot);
+        const usedToday = row && Number.isSafeInteger(row.used_today) && row.used_today >= 0 ? row.used_today : 0;
+        const rawReason = row?.quarantine_reason && knownReasons.has(row.quarantine_reason)
+          ? row.quarantine_reason
+          : row?.quarantine_reason ? "UNKNOWN" : null;
+        const reason = rawReason === "EXHAUSTED"
+          ? (usedToday >= dailyAccountLimit ? "ACCOUNT_LIMIT" : "PROVIDER_QUOTA")
+          : rawReason;
+        const quarantineUntil = row?.quarantined_until && Number.isSafeInteger(row.quarantined_until)
+          ? row.quarantined_until
+          : null;
+        const quarantineActive = reason === "PROVIDER_QUOTA"
+          ? quarantineUntil === null || quarantineUntil > nowMs
+          : (quarantineUntil !== null && quarantineUntil > nowMs);
+        const resetClearsInternalLimit = resetPending && (reason === "ACCOUNT_LIMIT" || (rawReason === "EXHAUSTED" && usedToday >= dailyAccountLimit));
+        const effectiveUsed = resetPending ? 0 : usedToday;
+        const reasons: string[] = [];
+
+        if (!configured) reasons.push("credential_not_configured");
+        if (usedToday >= dailyAccountLimit) reasons.push("internal_daily_account_limit");
+        if (reason === "ACCOUNT_LIMIT") reasons.push("account_limit_quarantine");
+        if (resetClearsInternalLimit) reasons.push("internal_limit_clears_at_pending_utc_reset");
+        if (reason === "INVALID_AUTH") reasons.push("invalid_authentication_quarantine");
+        if (reason === "DISABLED") reasons.push("account_disabled");
+        if (reason === "UNKNOWN") reasons.push("unknown_persisted_quarantine_reason");
+        if (reason === "PROVIDER_QUOTA" && quarantineActive) {
+          reasons.push(quarantineUntil === null ? "provider_quota_without_known_expiry" : "provider_quota_quarantine_active");
+        }
+        if (reason === "RATE_LIMITED" && quarantineActive) reasons.push("account_rate_limit_quarantine_active");
+        if (reason && reason !== "ACCOUNT_LIMIT" && reason !== "EXHAUSTED" && quarantineUntil !== null && quarantineUntil > nowMs &&
+          reason !== "INVALID_AUTH" && reason !== "DISABLED" && reason !== "PROVIDER_QUOTA" && reason !== "RATE_LIMITED") {
+          reasons.push("account_quarantine_active");
+        }
+        if (providerCooldownActive) reasons.push("shared_provider_cooldown_active");
+
+        const blockedByAccountState = reason === "INVALID_AUTH" || reason === "DISABLED" || reason === "UNKNOWN" ||
+          (reason === "PROVIDER_QUOTA" && quarantineActive) ||
+          (reason === "RATE_LIMITED" && quarantineActive) ||
+          (reason === "ACCOUNT_LIMIT" && !resetPending) || effectiveUsed >= dailyAccountLimit;
+        const internalEligible = configured && effectiveUsed < dailyAccountLimit &&
+          !(reason === "ACCOUNT_LIMIT" && !resetPending);
+        const eligibleAfterReset = configured && !blockedByAccountState && effectiveUsed < dailyAccountLimit;
+
+        return {
+          slot,
+          configured,
+          persisted_row_present: Boolean(row),
+          used_today: usedToday,
+          internal_eligible: internalEligible,
+          eligible_after_pending_reset: eligibleAfterReset,
+          inactive_reasons: reasons,
+          quarantine: {
+            reason,
+            expires_at: toIso(quarantineUntil),
+            active: quarantineActive,
+          },
+        };
+      });
+
+      const makeAssessment = (requestClass: "automatic" | "manual") => {
+        const effectiveAutomatic = resetPending ? 0 : automatic;
+        const effectiveManual = resetPending ? 0 : manual;
+        const effectiveTotal = effectiveAutomatic + effectiveManual;
+        let rejectionReason: string | null = null;
+        if (effectiveTotal >= globalBudget) rejectionReason = "global_daily_budget_exhausted";
+        else if (requestClass === "manual" && effectiveManual >= manualBudgetCap) rejectionReason = "manual_budget_cap_exhausted";
+        else if (providerCooldownActive) rejectionReason = "shared_provider_cooldown_active";
+
+        const eligible = accounts.filter((account) => {
+          if (!account.configured) return false;
+          if (resetPending && account.quarantine.reason === "ACCOUNT_LIMIT") return true;
+          return account.eligible_after_pending_reset;
+        });
+        if (!rejectionReason && eligible.length === 0) rejectionReason = "no_eligible_account";
+        const selected = rejectionReason ? null : [...eligible].sort((a, b) => a.slot - b.slot)[0];
+        return {
+          rejected_before_upstream: selected === null,
+          rejection_reason: rejectionReason,
+          eligible_account_count: eligible.length,
+          selected_slot: selected?.slot ?? null,
+        };
+      };
+
+      const automaticAssessment = makeAssessment("automatic");
+      let defaultPriceOutcome: QuotaDiagnosticsResponse["default_price_request"]["outcome"];
+      let defaultPriceRejection: string | null = null;
+      if (marketIsClosed) defaultPriceOutcome = "market_closed";
+      else if (lastKnownGoodIsFresh) defaultPriceOutcome = "fresh_cache";
+      else if (recentUpstreamCooldown && hasCachedObservation) defaultPriceOutcome = "upstream_cooldown_cache";
+      else if (automaticAssessment.rejected_before_upstream) {
+        defaultPriceOutcome = "quota_rejected";
+        defaultPriceRejection = automaticAssessment.rejection_reason;
+      } else defaultPriceOutcome = "upstream_attempt_permitted";
+
+      return {
+        ...empty,
+        storage_status: "ok",
+        reset: {
+          persisted_utc_day: persistedDay,
+          current_utc_day: currentUtcDay,
+          reset_would_run_before_next_request: resetPending,
+        },
+        counters: { automatic, manual, global_total: automatic + manual },
+        provider_cooldown: {
+          expires_at: toIso(providerCooldownUntil > 0 ? providerCooldownUntil : null),
+          active: providerCooldownActive,
+          stored_timestamp_valid: cooldownValid,
+        },
+        accounts,
+        request_assessment: {
+          automatic: automaticAssessment,
+          manual: makeAssessment("manual"),
+        },
+        default_price_request: {
+          request_class: "automatic",
+          forced: false,
+          cached_observation_present: hasCachedObservation,
+          cache_is_fresh: lastKnownGoodIsFresh,
+          outcome: defaultPriceOutcome,
+          upstream_call_would_be_attempted: defaultPriceOutcome === "upstream_attempt_permitted",
+          rejected_by_quota_before_upstream: defaultPriceOutcome === "quota_rejected",
+          rejection_reason: defaultPriceRejection,
+        },
+      };
+    } catch {
+      // Schema/query errors are reported without exposing SQL or storage details.
+      return empty;
+    }
+  }
+
+  private safePositiveInt(value: string | undefined, fallback: number): number {
+    const parsed = Number.parseInt(value || "", 10);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+  }
+
+  private getCredentialForSlot(slot: number): string | undefined {
+    switch (slot) {
+      case 1: return this.env.TICKERLAYER_API_KEY_1;
+      case 2: return this.env.TICKERLAYER_API_KEY_2;
+      case 3: return this.env.TICKERLAYER_API_KEY_3;
+      case 4: return this.env.TICKERLAYER_API_KEY_4;
+      case 5: return this.env.TICKERLAYER_API_KEY_5;
+      default: return undefined;
     }
   }
 
@@ -479,22 +1046,38 @@ export class HawklyxCoordinator extends DurableObject<Env> {
    * Handles price endpoint requests with atomic cross-isolate coordination,
    * quota enforcement, market closure awareness, and request coalescing.
    */
-  public async handlePriceRequest(options: { force?: boolean; requestClass?: "automatic" | "manual" } = {}): Promise<{
+  public async handlePriceRequest(options: { force?: boolean; requestClass?: "automatic" | "manual"; triggerSource?: "client" | "cron" } = {}): Promise<{
     body: HawklyxPriceResponse;
     status: number;
   }> {
-    if (this.initialized) {
-      await this.initialized;
-    }
+    await this.ensureInitialized();
 
     const nowMs = this.getNow();
-    this.checkAndPersistDayReset(nowMs);
-
+    const triggerSource = options.triggerSource || "client";
     const isForced = Boolean(options.force);
     const requestClass: "automatic" | "manual" = options.requestClass || (isForced ? "manual" : "automatic");
+    console.info(JSON.stringify({
+      event: "price_request_entered",
+      build_id: DIAGNOSTIC_BUILD_ID,
+      utc_day: new Date(nowMs).toISOString().slice(0, 10),
+      request_class: requestClass,
+      trigger_source: triggerSource,
+    }));
+    this.checkAndPersistDayReset(nowMs);
+
+    const providerCooldownUntil = this.accountPool.getProviderRateLimitedUntil();
+    if (providerCooldownUntil > 0 && this.accountPool.clearExpiredProviderRateLimit(nowMs)) {
+      this.cacheManager.recordUpstreamAttempt(nowMs - this.cacheManager.cooldownIntervalMs);
+      this.persistUsageStats();
+      this.persistCacheState();
+    }
     const cachedKnownGood = this.cacheManager.getLastKnownGood();
     const cachedAny = this.cacheManager.getObservation();
-    const isFresh = this.cacheManager.isFresh(nowMs);
+    const cachedForResponse = this.cacheManager.getObservationForResponse(nowMs);
+    // Apply a 30s jitter tolerance on scheduled Cron ticks so a 1-3s fetch duration
+    // at T=0 never causes the T+5m Cron execution to be skipped.
+    const freshnessJitterMs = triggerSource === "cron" ? 30_000 : 0;
+    const isFresh = this.cacheManager.isFresh(nowMs, freshnessJitterMs);
     const isInCooldown = this.cacheManager.isInCooldown(nowMs);
     const marketState = getMarketState(nowMs);
 
@@ -507,7 +1090,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
         return {
           body: {
             status: "market_closed",
-            data: cachedKnownGood || cachedAny,
+            data: cachedForResponse,
             message: cachedKnownGood || cachedAny
               ? `${marketState.description} Showing latest available price.`
               : `${marketState.description} Price collection will begin when trading resumes.`,
@@ -524,7 +1107,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
         return {
           body: {
             status: "market_closed",
-            data: cachedKnownGood || cachedAny,
+            data: cachedForResponse,
             message: "Manual refresh is cooling down. Market is closed.",
             next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(nowMs),
             server_time: new Date(nowMs).toISOString(),
@@ -537,6 +1120,14 @@ export class HawklyxCoordinator extends DurableObject<Env> {
 
     // Scenario 1: Cache is fresh and request was not forced
     if (isFresh && !isForced && cachedKnownGood) {
+      if (triggerSource === "cron") {
+        console.info(JSON.stringify({
+          event: "cron_fetch_skipped_fresh",
+          build_id: DIAGNOSTIC_BUILD_ID,
+          as_of: cachedKnownGood.as_of,
+          cache_age_seconds: this.cacheManager.getCacheAgeSeconds(nowMs),
+        }));
+      }
       return {
         body: {
           status: marketState.is_open ? "fresh" : "market_closed",
@@ -552,12 +1143,33 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       };
     }
 
+    // Scenario 1b: Backend-first collection — public client requests serve cached data
+    // without triggering upstream provider calls whenever a cached observation exists.
+    // Only the 5-minute Cron Trigger (or cold-start empty cache) fetches upstream.
+    if (triggerSource === "client" && !isForced && cachedAny) {
+      return {
+        body: {
+          status: !marketState.is_open ? "market_closed" : (isFresh ? "fresh" : "stale"),
+          data: cachedForResponse,
+          message: !marketState.is_open
+            ? `${marketState.description} Showing latest available price.`
+            : (isFresh
+              ? "Brent crude price observation is up to date."
+              : "Serving latest cached Brent crude price."),
+          next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(nowMs),
+          server_time: new Date(nowMs).toISOString(),
+          market: marketState,
+        },
+        status: 200,
+      };
+    }
+
     // Scenario 2: Forced refresh requested, but manual refresh cooldown is active
     if (isForced && isInCooldown && cachedAny) {
       return {
         body: {
           status: !marketState.is_open ? "market_closed" : (isFresh ? "fresh" : "stale"),
-          data: cachedKnownGood || cachedAny,
+          data: cachedForResponse,
           message: "Manual refresh is cooling down. Showing latest available price.",
           next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(nowMs),
           server_time: new Date(nowMs).toISOString(),
@@ -573,7 +1185,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       return {
         body: {
           status: !marketState.is_open ? "market_closed" : (isFresh ? "fresh" : "stale"),
-          data: cachedKnownGood || cachedAny,
+          data: cachedForResponse,
           message: "Recent upstream attempt is cooling down. Showing latest available price.",
           next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(nowMs),
           server_time: new Date(nowMs).toISOString(),
@@ -588,7 +1200,16 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       return await this.inFlightFetchPromise;
     }
 
-    this.inFlightFetchPromise = this.performCoalescedFetch(isForced, requestClass, marketState);
+    if (this.operatorFetchInFlight) {
+      return this.createFallbackResponse(
+        "refreshing",
+        "A controlled operator price attempt is in progress. Showing the last valid price.",
+        marketState,
+        requestClass
+      );
+    }
+
+    this.inFlightFetchPromise = this.performCoalescedFetch(isForced, requestClass, marketState, freshnessJitterMs);
     try {
       return await this.inFlightFetchPromise;
     } finally {
@@ -599,7 +1220,8 @@ export class HawklyxCoordinator extends DurableObject<Env> {
   private async performCoalescedFetch(
     isForced: boolean,
     requestClass: "automatic" | "manual",
-    marketState: MarketStateInfo
+    marketState: MarketStateInfo,
+    freshnessJitterMs: number = 0
   ): Promise<{
     body: HawklyxPriceResponse;
     status: number;
@@ -608,7 +1230,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
     this.checkAndPersistDayReset(coalescedNow);
 
     // Re-check freshness in case a concurrent coalesced call just completed
-    if (this.cacheManager.isFresh(coalescedNow) && !isForced) {
+    if (this.cacheManager.isFresh(coalescedNow, freshnessJitterMs) && !isForced) {
       const freshCached = this.cacheManager.getLastKnownGood()!;
       return {
         body: {
@@ -631,15 +1253,24 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       const quotaMsg = requestClass === "manual"
         ? "Manual refresh limit reached for today. Protected automatic updates remain active."
         : "Daily upstream API quota limit reached. Showing last valid price.";
-      return this.createFallbackResponse("quota_exhausted", quotaMsg, marketState);
+      return this.createFallbackResponse("quota_exhausted", quotaMsg, marketState, requestClass);
     }
 
     const activeCount = this.accountPool.getActiveAccountsCount(coalescedNow);
+    if (coalescedNow < this.accountPool.getProviderRateLimitedUntil()) {
+      return this.createFallbackResponse(
+        "quota_exhausted",
+        "Upstream provider rate limit is cooling down. Showing last valid price.",
+        marketState,
+        requestClass
+      );
+    }
     if (activeCount === 0) {
       return this.createFallbackResponse(
         "quota_exhausted",
         "Price updates are temporarily unavailable due to daily quota. Showing last valid price.",
-        marketState
+        marketState,
+        requestClass
       );
     }
 
@@ -661,15 +1292,32 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       }
 
       attempts++;
+      console.info(JSON.stringify({
+        event: "price_account_selected",
+        build_id: DIAGNOSTIC_BUILD_ID,
+        slot: account.slot,
+        attempt: attempts,
+        request_class: requestClass,
+      }));
       this.accountPool.recordRequest(account.slot, requestClass, tickNow);
-      this.persistAccountUpdate(account.slot);
-      this.persistUsageStats();
+      this.persistRequestAccounting(account.slot);
 
       this.cacheManager.recordUpstreamAttempt(tickNow);
       this.persistCacheState();
 
       try {
-        const observation = await this.provider.fetchLatestBrentPrice(account.key);
+        console.info(JSON.stringify({
+          event: "provider_request_started",
+          build_id: DIAGNOSTIC_BUILD_ID,
+          slot: account.slot,
+          attempt: attempts,
+        }));
+        const requestStartedMs = Date.now();
+        const observation = await this.provider.fetchLatestBrentPrice(account.key, { nowMs: tickNow });
+        const responseLatencyMs = Math.max(0, Date.now() - requestStartedMs);
+        const previousGood = this.cacheManager.getLastKnownGood();
+        const previousAsOf = previousGood?.as_of || null;
+        const previousPrice = previousGood?.price ?? null;
 
         // Explicit and safe handling for stale/synthetic responses:
         // Do NOT overwrite last known-good valid observation!
@@ -677,7 +1325,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
           this.cacheManager.storeObservation(observation, this.getNow());
           this.persistCacheState();
 
-          const dataToServe = this.cacheManager.getLastKnownGood() || observation;
+          const dataToServe = this.cacheManager.getObservationForResponse(this.getNow()) || observation;
           return {
             body: {
               status: !marketState.is_open ? "market_closed" : "stale",
@@ -693,10 +1341,57 @@ export class HawklyxCoordinator extends DurableObject<Env> {
           };
         }
 
-        // Fresh, non-stale, non-synthetic observation
-        this.cacheManager.storeObservation(observation, this.getNow());
+        const storedNow = this.getNow();
+        const stored = this.cacheManager.storeObservation(observation, storedNow);
         this.persistCacheState();
-        this.recordHourlyObservation(observation, this.getNow());
+
+        if (!stored) {
+          console.info(JSON.stringify({
+            event: "older_source_timestamp_ignored",
+            build_id: DIAGNOSTIC_BUILD_ID,
+            slot: account.slot,
+            incoming_as_of: observation.as_of,
+            cached_as_of: previousAsOf,
+            incoming_price: observation.price,
+            fetched_at: observation.fetched_at,
+          }));
+          const preserved = this.cacheManager.getObservationForResponse(storedNow) || observation;
+          return {
+            body: {
+              status: !marketState.is_open ? "market_closed" : "stale",
+              data: preserved,
+              message: "Upstream returned an older source timestamp. Preserving newer valid price.",
+              next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(storedNow),
+              server_time: new Date(storedNow).toISOString(),
+              market: marketState,
+            },
+            status: 200,
+          };
+        }
+
+        const sourceAdvanced = previousAsOf !== observation.as_of;
+        const priceChanged = previousPrice !== observation.price;
+        const asOfMs = Date.parse(observation.as_of);
+        const sourceAgeSeconds = Number.isFinite(asOfMs)
+          ? Math.max(0, Math.round((storedNow - asOfMs) / 1000))
+          : null;
+        console.info(JSON.stringify({
+          event: "price_observation_persisted",
+          build_id: DIAGNOSTIC_BUILD_ID,
+          slot: account.slot,
+          price: observation.price,
+          as_of: observation.as_of,
+          fetched_at: observation.fetched_at,
+          persisted_at: new Date(storedNow).toISOString(),
+          response_latency_ms: responseLatencyMs,
+          source_age_seconds: sourceAgeSeconds,
+          source_changed: sourceAdvanced,
+          source_advanced: sourceAdvanced,
+          price_changed: priceChanged,
+          previous_as_of: previousAsOf,
+          previous_price: previousPrice,
+        }));
+        this.recordHourlyObservation(observation, storedNow);
 
         return {
           body: {
@@ -704,9 +1399,11 @@ export class HawklyxCoordinator extends DurableObject<Env> {
             data: observation,
             message: !marketState.is_open
               ? `${marketState.description} Preserving latest price.`
-              : "Brent crude price updated successfully from provider.",
-            next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(this.getNow()),
-            server_time: new Date(this.getNow()).toISOString(),
+              : (sourceAdvanced
+                ? "Brent crude price updated successfully from provider."
+                : "Source timestamp unchanged since last collection. Preserving verified observation."),
+            next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(storedNow),
+            server_time: new Date(storedNow).toISOString(),
             market: marketState,
           },
           status: 200,
@@ -717,12 +1414,32 @@ export class HawklyxCoordinator extends DurableObject<Env> {
         if (err instanceof ProviderAuthError) {
           this.accountPool.markInvalidAuth(account.slot);
           this.persistAccountUpdate(account.slot);
+        } else if (err instanceof ProviderForbiddenError) {
+          // HTTP 403 indicates endpoint/entitlement denial, not an invalid key.
+          // Do not quarantine as INVALID_AUTH and do not rotate or probe alternative paths.
+          console.info(JSON.stringify({
+            event: "provider_forbidden_403",
+            build_id: DIAGNOSTIC_BUILD_ID,
+            slot: account.slot,
+          }));
+          break;
         } else if (err instanceof ProviderQuotaExhaustedError) {
-          this.accountPool.markExhausted(account.slot, err.resetTimeMs);
+          this.accountPool.markExhausted(account.slot, err.resetTimeMs, tickNow);
           this.persistAccountUpdate(account.slot);
         } else if (err instanceof ProviderRateLimitedError) {
-          this.accountPool.markRateLimited(account.slot, err.retryAfterSeconds);
+          this.accountPool.markRateLimited(account.slot, err.retryAfterSeconds, tickNow, err.resetTimeMs);
           this.persistAccountUpdate(account.slot);
+          // A 429 indicates a rate window, which may be shared by all keys on an
+          // account. Do not fan one provider-wide throttle into calls on every key.
+          const providerCooldownUntil = Math.max(
+            tickNow + err.retryAfterSeconds * 1000,
+            err.resetTimeMs || 0
+          );
+          this.accountPool.markProviderRateLimited(providerCooldownUntil);
+          this.persistUsageStats();
+          this.cacheManager.recordUpstreamAttempt(providerCooldownUntil - this.cacheManager.cooldownIntervalMs);
+          this.persistCacheState();
+          break;
         } else if (err instanceof ProviderServerError || err instanceof ProviderValidationError) {
           // Server or validation error: stop rotation for this tick
           break;
@@ -740,6 +1457,9 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       message = requestClass === "manual" && this.accountPool.isManualBudgetExhausted()
         ? "Manual refresh limit reached for today. Protected automatic updates remain active."
         : "Price updates are temporarily unavailable due to daily quota. Showing last valid price.";
+    } else if (lastError instanceof ProviderForbiddenError) {
+      status = "provider_unavailable";
+      message = "Market data endpoint access was denied (HTTP 403). Preserving last valid price.";
     } else if (lastError instanceof ProviderServerError) {
       status = "provider_unavailable";
       message = "Upstream market data provider is temporarily unavailable. Showing last valid price.";
@@ -748,16 +1468,26 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       message = "Received unexpected data from provider. Showing last valid price.";
     }
 
-    return this.createFallbackResponse(status, message, marketState);
+    return this.createFallbackResponse(status, message, marketState, requestClass);
   }
 
   private createFallbackResponse(
     status: HawklyxPriceResponse["status"],
     message: string,
-    market?: MarketStateInfo
+    market?: MarketStateInfo,
+    requestClass: "automatic" | "manual" = "automatic"
   ): { body: HawklyxPriceResponse; status: number } {
     const fallbackNow = this.getNow();
-    const cached = this.cacheManager.getLastKnownGood() || this.cacheManager.getObservation();
+    const cached = this.cacheManager.getObservationForResponse(fallbackNow);
+    const nextKnownEligibleAt = status === "quota_exhausted"
+      ? this.accountPool.getNextEligibleAtMs(fallbackNow, requestClass)
+      : null;
+    const nextRefreshAllowedAt = status === "quota_exhausted"
+      ? (nextKnownEligibleAt === null ? null : new Date(Math.max(
+          nextKnownEligibleAt,
+          Date.parse(this.cacheManager.getNextRefreshAllowedIso(fallbackNow))
+        )).toISOString())
+      : this.cacheManager.getNextRefreshAllowedIso(fallbackNow);
 
     if (cached) {
       return {
@@ -765,7 +1495,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
           status,
           data: cached,
           message,
-          next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(fallbackNow),
+          next_refresh_allowed_at: nextRefreshAllowedAt,
           server_time: new Date(fallbackNow).toISOString(),
           market,
         },
@@ -778,7 +1508,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
         status: "no_data",
         data: null,
         message: "Price unavailable — we could not retrieve a valid Brent price yet. Please try again later.",
-        next_refresh_allowed_at: this.cacheManager.getNextRefreshAllowedIso(fallbackNow),
+        next_refresh_allowed_at: nextRefreshAllowedAt,
         server_time: new Date(fallbackNow).toISOString(),
         market,
       },
@@ -790,9 +1520,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
    * Returns sanitized system and account health metrics without exposing secrets.
    */
   public async getHealth(): Promise<HealthStatusResponse> {
-    if (this.initialized) {
-      await this.initialized;
-    }
+    await this.ensureInitialized();
     const nowMs = this.getNow();
     this.checkAndPersistDayReset(nowMs);
 
@@ -813,6 +1541,8 @@ export class HawklyxCoordinator extends DurableObject<Env> {
       active_accounts: activeCount,
       total_requests_today: this.accountPool.getTotalUsedToday(),
       daily_budget: this.accountPool.getGlobalDailyBudget(),
+      total_requests_this_month: this.accountPool.getTotalUsedThisMonth(),
+      monthly_budget: this.accountPool.getGlobalMonthlyBudget(),
       automatic_requests_today: this.accountPool.getAutomaticUsedToday(),
       manual_requests_today: this.accountPool.getManualUsedToday(),
       automatic_reserve: this.accountPool.getAutomaticReserveBudget(),
@@ -839,9 +1569,7 @@ export class HawklyxCoordinator extends DurableObject<Env> {
     body: HawklyxHistoryResponse;
     status: number;
   }> {
-    if (this.initialized) {
-      await this.initialized;
-    }
+    await this.ensureInitialized();
 
     const nowMs = this.getNow();
     const instrument = (options.instrument || "BRENT_CRUDE_USD").toUpperCase().trim();

@@ -13,6 +13,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.util.Locale
 
 class HawklyxApiException(
     message: String,
@@ -36,13 +37,13 @@ class HawklyxApiClient(
     private val readTimeoutMs: Int = 12000
 ) {
 
-    fun fetchLatestPrice(force: Boolean = false): Result<HawklyxNetworkResponse> {
+    fun fetchLatestPrice(): Result<HawklyxNetworkResponse> {
         val startTime = System.currentTimeMillis()
         var connection: HttpURLConnection? = null
-        val endpoint = if (force) "$baseUrl/api/v1/price/latest?force=true" else "$baseUrl/api/v1/price/latest"
+        val endpoint = "$baseUrl/api/v1/price/latest"
 
         return try {
-            logDiagnostic("Initiating price request (force=$force)")
+            logDiagnostic("Initiating automatic price sync request")
             val url = URL(endpoint)
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -130,14 +131,17 @@ class HawklyxApiClient(
                         price = rawPrice,
                         currency = dataObj.optString("currency", "USD"),
                         unit = dataObj.optString("unit", "USD / barrel"),
-                        formatted = dataObj.optString("formatted", "$%.2f".format(rawPrice)),
+                        formatted = dataObj.optString("formatted", String.format(Locale.US, "$%.2f", rawPrice)),
                         asOf = dataObj.optString("as_of", ""),
                         collectedAt = if (dataObj.isNull("collected_at")) null else dataObj.optString("collected_at"),
                         createdAt = if (dataObj.isNull("created_at")) null else dataObj.optString("created_at"),
                         fetchedAt = dataObj.optString("fetched_at", ""),
                         isStale = isStale,
                         isSynthetic = dataObj.optBoolean("is_synthetic", false),
-                        source = dataObj.optString("source", "OilPriceAPI")
+                        source = dataObj.optString("source", "Market Data"),
+                        previousClose = optFiniteDouble(dataObj, "previous_close")?.takeIf { it > 0.0 },
+                        change24h = optFiniteDouble(dataObj, "change_24h"),
+                        change24hPercent = optFiniteDouble(dataObj, "change_24h_percent")
                     )
                 } else {
                     null
@@ -290,7 +294,7 @@ class HawklyxApiClient(
                     val timestamp = ptObj.optString("timestamp", "")
                     val timestampMs = parseIsoToMillis(timestamp)
                     val price = ptObj.optDouble("price", 0.0)
-                    val formatted = ptObj.optString("formatted", "$%.2f".format(price))
+                    val formatted = ptObj.optString("formatted", String.format(Locale.US, "$%.2f", price))
                     val asOf = ptObj.optString("as_of", "")
                     val fetchedAt = ptObj.optString("fetched_at", "")
 
@@ -342,6 +346,12 @@ class HawklyxApiClient(
         } catch (e: Exception) {
             Result.failure(HawklyxApiException("Malformed history response from edge service: ${e.message}", responseCode, e))
         }
+    }
+
+    private fun optFiniteDouble(obj: JSONObject, key: String): Double? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val value = obj.optDouble(key, Double.NaN)
+        return if (value.isNaN() || value.isInfinite()) null else value
     }
 
     private fun parseIsoToMillis(isoString: String): Long {

@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
+### Added
+- **Full English / Persian Localization & RTL Support**:
+  - Complete Persian (`fa`) string catalog (`values-fa/strings.xml`) with 1:1 key parity alongside English (`en`, default).
+  - Native Right-to-Left (RTL) layout switching via `LocalLayoutDirection` and `window.decorView.layoutDirection` with zero Activity recreation, preserving navigation state, scroll position, and chart range.
+  - Persistent language preference (`app_language`) stored locally in `HawklyxPreferences` without affecting market-data caches or schedules; propagates immediately to both home-screen widgets.
+  - Explicit `English` / `فارسی` dropdown menu selector with emerald active indicator and no country flags.
+  - Strict bidi and Latin-numeral discipline (`TextDirection.Ltr`, `Locale.US`) ensuring prices (`$90.45`), symbols (`BRENT`, `BRENT_CRUDE_USD`, `USD / barrel`), deltas (`-$1.34 (-1.46%)`), URLs, versions, and chart axes remain accurate and readable in both modes.
+- **TickerLayer Attribution Card**:
+  - Added a compact clickable `TickerLayer` (`https://tickerlayer.com`) attribution card inside the `SYSTEM SPECIFICATIONS` card in `AboutScreen`, matching the existing `Portfolio` and `GitHub` card styling.
+- **Cache-Only Manual Widget Refresh & Animation**:
+  - Added a manual refresh button to both `HawklyxWidgetProvider` and `HawklyxIntelligenceWidgetProvider` that strictly reads the latest cached quote from the backend (zero direct upstream requests, zero `?force=true`, zero extra TickerLayer credits).
+  - Added an 8-frame clockwise rotation animation rendered via `AppWidgetManager.partiallyUpdateAppWidget`, a brief emerald checkmark on success, immediate idle restoration on failure, in-flight `Mutex` deduplication, and a local 15-second tap cooldown.
+
+### Changed
+- **Market Data Provider Migration to TickerLayer**:
+  - Migrated active Brent crude collection in `backend/worker/` to TickerLayer (`GET https://api.tickerlayer.com/commodities/snapshot/BRENTUSD` with `x-api-key`), keeping multi-key failover (`TICKERLAYER_API_KEY_1..5`) and epoch-millisecond source-timestamp validation.
+  - Removed OilPriceAPI from the active collection path and disabled public `?force=true` upstream forcing.
+- **5-Minute Automatic Background Collection**:
+  - Updated Cloudflare Worker Cron schedule from `*/15 * * * *` to `*/5 * * * *` with reconciled quota settings (`300/day`, `290` automatic reserve, `10` operator cap, `100/hour`, `3,000/month`).
+  - Updated Android automatic sync (`HawklyxSyncWorker`) to a single self-rescheduling 5-minute `OneTimeWorkRequest` chain with source-timestamp monotonicity protection in `HawklyxPreferences`.
+- **UI/UX Button Polish**:
+  - Replaced standalone circular Home header buttons with a unified dark-mode rounded-rectangle action bar (`RoundedCornerShape(12.dp)`) with subtle divider and full-surface bounded ripple feedback.
+  - Updated the About screen back button to a matching `44dp` rounded-rectangle `Surface` with bounded full-area ripple feedback.
+- **Application Version**:
+  - Bumped `versionName` to `1.5.0` and `versionCode` to `3`, and aligned `AboutScreen` System Specifications to `1.5.0 (Build 3)`.
+
+### Removed
+- Removed the in-app manual upstream force-refresh button and public `?force=true` path.
+
+---
+
 ## [1.1.0] - 2026-10-19
 
 ### Fixed
@@ -68,6 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/Greenhawk5/HAWKLYX/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Greenhawk5/HAWKLYX/compare/1.5.0...HEAD
+[1.5.0]: https://github.com/Greenhawk5/HAWKLYX/releases/tag/1.5.0
 [1.1.0]: https://github.com/Greenhawk5/HAWKLYX/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Greenhawk5/HAWKLYX/releases/tag/v1.0.0

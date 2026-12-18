@@ -8,7 +8,7 @@ Please take a moment to review this guide before submitting code, filing issues,
 
 ## Code of Conduct
 
-All contributors and maintainers are expected to adhere to our [Code of Conduct](file:///CODE_OF_CONDUCT.md). Please report unacceptable behavior to [ali.faniani@gmail.com](mailto:ali.faniani@gmail.com).
+All contributors and maintainers are expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT.md). Please report unacceptable behavior to [ali.faniani@gmail.com](mailto:ali.faniani@gmail.com).
 
 ---
 
@@ -18,11 +18,11 @@ All contributors and maintainers are expected to adhere to our [Code of Conduct]
 HAWKLYX/
 ├── app/                  # Android application & widget module (Kotlin, Jetpack Compose)
 │   ├── src/main/java/    # Application source code (data, domain, ui, util, widget)
-│   ├── src/main/res/     # Layouts, drawables, XML widget configurations
-│   └── src/test/java/    # Android unit test suites (127 unit tests)
+│   ├── src/main/res/     # Layouts, drawables, XML widget configs, values & values-fa
+│   └── src/test/java/    # Android unit test suites (140 unit tests)
 ├── backend/worker/       # Cloudflare Worker edge service (TypeScript, Wrangler, Vitest)
 │   ├── src/              # Worker source (coordinator, account pool, cache, calendar, provider)
-│   └── test/             # Vitest unit & integration tests (69 tests)
+│   └── test/             # Vitest unit & integration tests (102 tests)
 ├── .github/              # GitHub Actions workflows, issue forms, and templates
 └── gradle/               # Gradle wrapper and version catalogs
 ```
@@ -86,7 +86,7 @@ npm ci
 # 2. TypeScript typecheck
 npm run typecheck
 
-# 3. Vitest test suites (all 69 unit and integration tests)
+# 3. Vitest test suites (all 102 unit and integration tests)
 npm test
 
 # 4. Dependency security audit
@@ -110,7 +110,7 @@ HAWKLYX enforces strict secret isolation:
   - `keys.txt` or personal credential notes
   - `local.properties` (machine-specific SDK paths)
   - Release keystores (`*.jks`, `*.keystore`)
-  - Real OilPriceAPI production tokens
+  - Real TickerLayer production API keys
 
 If an API key is accidentally committed or pushed, notify the maintainer immediately at [ali.faniani@gmail.com](mailto:ali.faniani@gmail.com) and follow responsible revocation procedures.
 

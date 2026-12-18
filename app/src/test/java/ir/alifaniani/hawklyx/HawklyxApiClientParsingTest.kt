@@ -237,4 +237,36 @@ class HawklyxApiClientParsingTest {
         val malformed = client.parseResponseBody("{ invalid_json: true ", 200)
         assertTrue(malformed.isFailure)
     }
+
+    @Test
+    fun parseResponseBody_mapsOptionalChangeFieldsAndNeutralDefaultSource() {
+        val payload = """
+            {
+              "status": "fresh",
+              "data": {
+                "code": "BRENT_CRUDE_USD",
+                "name": "Brent Crude",
+                "price": 74.25,
+                "currency": "USD",
+                "unit": "USD / barrel",
+                "formatted": "$74.25",
+                "as_of": "2026-12-18T16:40:00.000Z",
+                "fetched_at": "2026-12-18T16:45:00.000Z",
+                "is_stale": false,
+                "is_synthetic": false,
+                "previous_close": 73.50,
+                "change_24h": 0.75,
+                "change_24h_percent": 1.02
+              }
+            }
+        """.trimIndent()
+
+        val result = client.parseResponseBody(payload, 200, 50L)
+        assertTrue(result.isSuccess)
+        val obs = result.getOrThrow().observation!!
+        assertEquals("Market Data", obs.source)
+        assertEquals(73.50, obs.previousClose!!, 0.001)
+        assertEquals(0.75, obs.change24h!!, 0.001)
+        assertEquals(1.02, obs.change24hPercent!!, 0.001)
+    }
 }

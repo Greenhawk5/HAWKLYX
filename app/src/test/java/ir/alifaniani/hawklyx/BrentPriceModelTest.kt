@@ -27,7 +27,7 @@ class BrentPriceModelTest {
         assertEquals("$82.50", obs.formatted)
         assertFalse(obs.isStale)
         assertFalse(obs.isSynthetic)
-        assertEquals("OilPriceAPI", obs.source)
+        assertEquals("Market Data", obs.source)
     }
 
     @Test

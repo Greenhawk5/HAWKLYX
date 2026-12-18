@@ -1,10 +1,10 @@
 /**
  * HAWKLYX Types & Data Contracts
- * Defines both the upstream OilPriceAPI schema and the downstream HAWKLYX client contract.
+ * Defines the upstream market-data provider schema and the downstream HAWKLYX client contract.
  */
 
 export interface CoordinatorClient {
-  handlePriceRequest(options?: { force?: boolean; requestClass?: "automatic" | "manual" }): Promise<{
+  handlePriceRequest(options?: { force?: boolean; requestClass?: "automatic" | "manual"; triggerSource?: "client" | "cron" }): Promise<{
     body: HawklyxPriceResponse;
     status: number;
   }>;
@@ -17,50 +17,135 @@ export interface CoordinatorClient {
     status: number;
   }>;
   getHealth(): Promise<HealthStatusResponse>;
+  getQuotaDiagnostics(): Promise<QuotaDiagnosticsResponse>;
+  handleOperatorPriceFetchOnce(slot: number, operationId: string): Promise<OperatorFetchOnceResult>;
 }
 
 export interface Env {
-  // Secret slots for multi-account pool (1-5)
-  OILPRICEAPI_KEY_1?: string;
-  OILPRICEAPI_KEY_2?: string;
-  OILPRICEAPI_KEY_3?: string;
-  OILPRICEAPI_KEY_4?: string;
-  OILPRICEAPI_KEY_5?: string;
+  // Encrypted secret slots for authorized TickerLayer multi-key failover pool (1-5)
+  TICKERLAYER_API_KEY_1?: string;
+  TICKERLAYER_API_KEY_2?: string;
+  TICKERLAYER_API_KEY_3?: string;
+  TICKERLAYER_API_KEY_4?: string;
+  TICKERLAYER_API_KEY_5?: string;
 
   // Cloudflare Durable Object for atomic multi-isolate coordination
   COORDINATOR?: DurableObjectNamespace;
+  // Temporary operator-only, read-only diagnostics token. Configure as a Worker secret.
+  HAWKLYX_DIAGNOSTIC_TOKEN?: string;
+  // Separate secret for the state-changing, single-attempt operator operation.
+  HAWKLYX_OPERATOR_TOKEN?: string;
 
   // Configurable operational policies
   DEFAULT_UPSTREAM_INTERVAL_MINUTES?: string;
   MANUAL_REFRESH_COOLDOWN_SECONDS?: string;
+  MAX_HOURLY_QUOTA_PER_ACCOUNT?: string;
   MAX_DAILY_QUOTA_PER_ACCOUNT?: string;
+  MAX_MONTHLY_QUOTA_PER_ACCOUNT?: string;
   GLOBAL_DAILY_BUDGET?: string;
+  GLOBAL_MONTHLY_BUDGET?: string;
   AUTOMATIC_RESERVE_BUDGET?: string;
   MANUAL_BUDGET_CAP?: string;
   PRICE_SANITY_MIN?: string;
   PRICE_SANITY_MAX?: string;
+  PRICE_CLOCK_SKEW_MS?: string;
+}
+
+export interface OperatorFetchOnceResult {
+  operation_id: string;
+  status: "attempted" | "rejected" | "already_used";
+  reset_committed: boolean;
+  persisted_utc_day: string | null;
+  slot: number | null;
+  provider_contacted: boolean | null;
+  provider_outcome: "success" | "stale_observation" | "provider_quota" | "rate_limited" | "invalid_auth" | "provider_unavailable" | "invalid_response" | "provider_error" | "not_attempted" | "in_progress" | "already_completed";
+  rejection_reason: string | null;
+  observation_timestamp: string | null;
+  observation?: Pick<ValidatedObservation, "price" | "as_of" | "fetched_at" | "is_stale" | "is_synthetic">;
+}
+
+export interface QuotaDiagnosticsResponse {
+  diagnostic_version: 1;
+  build_id: string;
+  read_only: true;
+  observed_at: string;
+  storage_status: "ok" | "unavailable";
+  code_capabilities: {
+    persisted_reset_day_authority: true;
+    atomic_daily_reset: true;
+    atomic_request_accounting: true;
+  };
+  reset: {
+    persisted_utc_day: string | null;
+    current_utc_day: string;
+    reset_would_run_before_next_request: boolean;
+  };
+  counters: {
+    automatic: number;
+    manual: number;
+    global_total: number;
+  };
+  provider_cooldown: {
+    expires_at: string | null;
+    active: boolean;
+    stored_timestamp_valid: boolean;
+  };
+  accounts: Array<{
+    slot: number;
+    configured: boolean;
+    persisted_row_present: boolean;
+    used_today: number;
+    internal_eligible: boolean;
+    eligible_after_pending_reset: boolean;
+    inactive_reasons: string[];
+    quarantine: {
+      reason: string | null;
+      expires_at: string | null;
+      active: boolean;
+    };
+  }>;
+  request_assessment: {
+    automatic: {
+      rejected_before_upstream: boolean;
+      rejection_reason: string | null;
+      eligible_account_count: number;
+      selected_slot: number | null;
+    };
+    manual: {
+      rejected_before_upstream: boolean;
+      rejection_reason: string | null;
+      eligible_account_count: number;
+      selected_slot: number | null;
+    };
+  };
+  default_price_request: {
+    request_class: "automatic";
+    forced: false;
+    cached_observation_present: boolean;
+    cache_is_fresh: boolean;
+    outcome: "market_closed" | "fresh_cache" | "upstream_cooldown_cache" | "quota_rejected" | "upstream_attempt_permitted" | "state_unavailable";
+    upstream_call_would_be_attempted: boolean;
+    rejected_by_quota_before_upstream: boolean;
+    rejection_reason: string | null;
+  };
 }
 
 /**
- * Raw response format from OilPriceAPI
- * https://docs.oilpriceapi.com/api-reference/prices/latest
+ * Raw response format from TickerLayer Commodities Snapshot endpoint
+ * GET https://api.tickerlayer.com/commodities/snapshot/BRENTUSD
  */
-export interface OilPriceApiRawResponse {
-  status: string; // "success" or error
-  data?: {
-    price: number;
-    formatted?: string;
-    currency?: string;
-    code?: string;
-    created_at?: string;
-    type?: string;
-    as_of?: string;
-    collected_at?: string;
-    stale?: boolean;
-    synthetic?: boolean;
-    source?: string;
-  };
-  error?: string;
+export interface TickerLayerCommoditySnapshotRawResponse {
+  symbol?: string;
+  bid?: number;
+  ask?: number;
+  bid_size?: number;
+  ask_size?: number;
+  last_price?: number;
+  last_timestamp?: number;
+  prev_close?: number;
+  change?: number;
+  change_percent?: number;
+  error?: string | { code?: string; message?: string };
   message?: string;
 }
 
@@ -81,6 +166,12 @@ export interface ValidatedObservation {
   is_stale: boolean;
   is_synthetic: boolean;
   source: string;
+  previous_close?: number | null;
+  change_24h?: number | null;
+  change_24h_percent?: number | null;
+  bid?: number | null;
+  ask?: number | null;
+  source_symbol?: string | null;
 }
 
 export type HawklyxStatus =
@@ -113,7 +204,7 @@ export interface HawklyxPriceResponse {
   status: HawklyxStatus;
   data: ValidatedObservation | null;
   message: string;
-  next_refresh_allowed_at: string;
+  next_refresh_allowed_at: string | null;
   server_time: string;
   market?: MarketStateInfo;
 }
@@ -124,6 +215,8 @@ export interface AccountHealthInfo {
   active: boolean;
   used_today: number;
   remaining_estimate: number;
+  used_this_hour?: number;
+  used_this_month?: number;
   quarantine_reason?: string;
 }
 
@@ -135,6 +228,8 @@ export interface HealthStatusResponse {
   active_accounts: number;
   total_requests_today: number;
   daily_budget: number;
+  total_requests_this_month?: number;
+  monthly_budget?: number;
   automatic_requests_today?: number;
   manual_requests_today?: number;
   automatic_reserve?: number;

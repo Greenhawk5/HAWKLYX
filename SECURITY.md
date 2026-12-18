@@ -10,8 +10,9 @@ Only the latest code on the default branch and the latest official release recei
 
 | Version | Supported | Notes |
 |:---|:---:|:---|
-| `1.1.x` / `v1.1.0` | Yes | Current stable release |
-| `1.0.x` / `v1.0.0` | Yes | Previous stable release series |
+| `1.5.x` / `1.5.0` | Yes | Current stable release |
+| `1.1.x` / `v1.1.0` | Yes | Previous stable release series |
+| `1.0.x` / `v1.0.0` | No | Legacy release series |
 | `main` | Yes | Active development branch |
 | `< 1.0.0` | No | Experimental and pre-release commits are unsupported |
 
@@ -54,7 +55,7 @@ To help assess and remediate the issue promptly, please include:
 HAWKLYX enforces strict rules against committing credentials to version control.
 If you suspect that an API key, private key, keystore, or environment file has been inadvertently tracked:
 1. Immediately report the exact commit hash and filename to [ali.faniani@gmail.com](mailto:ali.faniani@gmail.com).
-2. Revoke the exposed credential immediately at the upstream provider (e.g., OilPriceAPI console or Cloudflare dashboard).
+2. Revoke the exposed credential immediately at the upstream provider (e.g., TickerLayer dashboard or Cloudflare dashboard).
 3. Do not attempt to overwrite Git history on remote branches without maintainer coordination.
 
 ---

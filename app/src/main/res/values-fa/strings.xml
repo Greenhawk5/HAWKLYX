@@ -1,0 +1,164 @@
+<resources>
+    <!-- Brand & App -->
+    <string name="app_name">HAWKLYX</string>
+    <string name="app_subtitle">پایشگر قیمت نفت خام BRENT</string>
+    <string name="cd_hawklyx_logo">نشان HAWKLYX</string>
+    <string name="cd_hawklyx_brand_mark">نشان شاهین HAWKLYX</string>
+    <string name="press_back_to_exit">برای خروج دوباره کلید بازگشت را بزنید</string>
+
+    <!-- Language Switcher -->
+    <string name="cd_switch_language">انتخاب زبان</string>
+    <string name="language_switch_label">EN</string>
+
+    <!-- Navigation & Header -->
+    <string name="cd_about_button">درباره برنامه HAWKLYX و معماری</string>
+    <string name="cd_return_home">بازگشت به خانه</string>
+    <string name="about_title">درباره HAWKLYX</string>
+
+    <!-- Initial Loading -->
+    <string name="loading_connecting">در حال اتصال به سرویس لبه HAWKLYX…</string>
+    <string name="loading_synchronizing">در حال همگام‌سازی با هماهنگ‌کننده Cloudflare</string>
+
+    <!-- Hero Price Card -->
+    <string name="instrument_brent">نفت خام BRENT</string>
+    <string name="instrument_brent_spot">قیمت لحظه‌ای نفت خام BRENT</string>
+    <string name="instrument_brent_intelligence">تحلیل نفت خام BRENT</string>
+    <string name="instrument_brent_full">نفت خام BRENT</string>
+    <string name="unit_usd_bbl">USD / barrel</string>
+    <string name="unit_usd_bbl_full">USD بر بشکه (bbl)</string>
+    <string name="label_source_observation">زمان ثبت در منبع</string>
+    <string name="label_last_edge_sync">آخرین همگام‌سازی</string>
+    <string name="label_24h_placeholder">24h —</string>
+    <string name="label_24h_value">24h %1$s</string>
+    <string name="label_24h_context">&#x200E;24h: %1$s&#x200E; • %2$s</string>
+
+    <!-- Status Badges -->
+    <string name="status_fresh">زنده</string>
+    <string name="status_stale">قدیمی</string>
+    <string name="status_refreshing">در حال بروزرسانی</string>
+    <string name="status_unavailable">بدون اتصال</string>
+    <string name="status_quota_limit">محدودیت سهمیه</string>
+    <string name="status_market_closed">بازار بسته</string>
+    <string name="status_no_data">بدون داده</string>
+
+    <!-- Cadence Card -->
+    <string name="cadence_section_title">زمان‌بندی بروزرسانی خودکار</string>
+    <string name="cadence_mode_live">هر 5 دقیقه</string>
+    <string name="cadence_paused_value">متوقف</string>
+    <string name="cadence_paused_label">بروزرسانی خودکار متوقف است</string>
+    <string name="cadence_next_sync_label">زمان تا همگام‌سازی بعدی</string>
+    <string name="cadence_desc_closed">بروزرسانی پس‌زمینه در زمان بسته بودن بازار برای حفظ سهمیه روزانه API متوقف می‌شود و یکشنبه ساعت 23:00 به وقت لندن از سر گرفته می‌شود.</string>
+    <string name="cadence_desc_open">بروزرسانی پس‌زمینه با چرخه 5 دقیقه‌ای انجام می‌شود. ممکن است Android به دلیل بهینه‌سازی باتری و حالت Doze اجرا را به تعویق بیندازد.</string>
+
+    <!-- Status & Error Messages -->
+    <string name="msg_syncing">در حال همگام‌سازی با سرویس…</string>
+    <string name="msg_awaiting_first_sync">در انتظار اولین همگام‌سازی</string>
+    <string name="msg_price_up_to_date">قیمت نفت خام BRENT بروز است.</string>
+    <string name="msg_showing_cached">نمایش آخرین قیمت معتبر ذخیره‌شده</string>
+    <string name="msg_stale_observation">نمایش قیمت ذخیره‌شده</string>
+    <string name="msg_older_observation_preserved">داده قدیمی‌تر دریافت شد؛ آخرین قیمت جدیدتر حفظ شد.</string>
+    <string name="msg_market_closed_last_price">بازار بسته • آخرین قیمت موجود</string>
+    <string name="msg_offline_preserving">بدون اتصال • حفظ آخرین قیمت</string>
+    <string name="msg_network_failed_no_cache">خطای شبکه؛ لطفاً اتصال اینترنت را بررسی کنید.</string>
+    <string name="msg_quota_exhausted">سقف سهمیه روزانه • حفظ آخرین قیمت</string>
+    <string name="msg_invalid_response">دریافت قیمت جدید ممکن نشد؛ آخرین قیمت معتبر حفظ شد.</string>
+    <string name="msg_live_quote_5m">قیمت زنده بازار • هر 5 دقیقه</string>
+    <string name="msg_wait_to_refresh">برای بروزرسانی %1$s ثانیه صبر کنید</string>
+
+    <!-- Market Specifications Card -->
+    <string name="market_specs_title">مشخصات بازار</string>
+    <string name="spec_commodity_benchmark">شاخص کالا</string>
+    <string name="spec_contract_symbol">نماد قرارداد</string>
+    <string name="spec_denomination">واحد قیمت‌گذاری</string>
+    <string name="spec_edge_upstream_source">منبع داده بالادستی</string>
+    <string name="spec_edge_coordination">هماهنگ‌کننده لبه</string>
+    <string name="spec_refresh_schedule">برنامه بروزرسانی</string>
+    <string name="spec_refresh_schedule_value">چرخه خودکار 5 دقیقه‌ای</string>
+    <string name="market_data_default">داده‌های بازار</string>
+
+    <!-- History & Chart -->
+    <string name="history_section_title">داده‌های تاریخی</string>
+    <string name="history_subtitle_points_hourly">%1$s نقطه ساعتی تأییدشده</string>
+    <string name="history_subtitle_points_daily">%1$s نقطه روزانه تأییدشده</string>
+    <string name="history_subtitle_default">ثبت تأییدشده داده‌های تاریخی</string>
+    <string name="history_badge_cached">ذخیره‌شده</string>
+    <string name="history_badge_partial">بازه ناقص</string>
+    <string name="history_badge_live_trend">روند زنده</string>
+    <string name="history_badge_accumulating">در حال گردآوری</string>
+    <string name="history_label_latest">آخرین مشاهده</string>
+    <string name="history_label_inspecting_session">در حال بررسی (نشست جاری)</string>
+    <string name="history_label_inspecting">در حال بررسی</string>
+    <string name="history_delta_in_range">&#x200E;%1$s&#x200E; در بازه</string>
+    <string name="history_delta_suffix">در بازه</string>
+    <string name="history_retrieving">در حال بارگذاری داده‌های تاریخی…</string>
+    <string name="history_tracking_title">ثبت داده پایه</string>
+    <string name="history_tracking_desc">برنامه HAWKLYX مشاهدات تأییدشده بازار را در چرخه 5 دقیقه‌ای ثبت می‌کند. نمودار تاریخی با دریافت داده‌های واقعی بعدی به صورت خودکار نمایش داده می‌شود.</string>
+    <string name="history_initial_quote">قیمت اولیه</string>
+    <string name="history_collection_started">شروع گردآوری</string>
+    <string name="history_market_as_of">زمان داده بازار</string>
+    <string name="history_range_7d_label">روند 7 روزه</string>
+    <string name="history_range_7d_summary">&#x200E;7D: %1$s&#x200E;</string>
+    <string name="history_accumulating">در حال گردآوری تاریخچه</string>
+    <string name="history_loading">در حال بروزرسانی تاریخچه…</string>
+    <string name="history_loading_7d">در حال دریافت تاریخچه ساعتی 7 روزه…</string>
+    <string name="history_no_data">هیچ داده تاریخی ثبت نشده است</string>
+    <string name="history_one_point_note">1 از 2 مشاهده ثبت شده • رسم نمودار نیازمند 2 نقطه است</string>
+    <string name="history_no_data_note">در انتظار دریافت داده‌های تاریخی از سرویس</string>
+    <string name="history_stale_note">بدون اتصال • نمایش روند 7 روزه ذخیره‌شده</string>
+    <string name="history_empty_note">نیازمند حداقل 2 نقطه تاریخی</string>
+    <string name="chart_low_short">کمترین: &#x200E;%1$s&#x200E;</string>
+    <string name="chart_high_short">بیشترین: &#x200E;%1$s&#x200E;</string>
+    <string name="chart_low_label">کمترین:</string>
+    <string name="chart_high_label">بیشترین:</string>
+    <string name="chart_open_short">باز: &#x200E;%1$s&#x200E;</string>
+    <string name="chart_close_short">پایانی: &#x200E;%1$s&#x200E;</string>
+
+    <!-- Widgets -->
+    <string name="widget_name">نمای بازار HAWKLYX</string>
+    <string name="widget_description">نمایش فشرده قیمت نفت خام BRENT با بروزرسانی خودکار</string>
+    <string name="widget_snapshot_name">نمای بازار HAWKLYX</string>
+    <string name="widget_snapshot_description">نمایش فشرده قیمت نفت خام BRENT با بروزرسانی خودکار</string>
+    <string name="widget_intelligence_name">تحلیل بازار HAWKLYX</string>
+    <string name="widget_intelligence_description">قیمت نفت خام BRENT و نمودار واقعی روند 7 روزه بازار</string>
+    <string name="tap_to_refresh">بروزرسانی قیمت ذخیره‌شده</string>
+    <string name="widget_observed_time">زمان ثبت: &#x200E;%1$s&#x200E;</string>
+    <string name="widget_recently">به‌تازگی</string>
+    <string name="widget_cadence_5m">هر 5 دقیقه</string>
+    <string name="widget_cadence_last_close">آخرین پایانی</string>
+    <string name="widget_cadence_cached">ذخیره‌شده</string>
+    <string name="widget_cadence_offline">بدون اتصال</string>
+    <string name="widget_cadence_daily_limit">سقف روزانه</string>
+    <string name="widget_cadence_pending">در انتظار</string>
+
+    <!-- About Screen -->
+    <string name="about_purpose_title">هدف و فلسفه</string>
+    <string name="about_purpose_p1">HAWKLYX یک پایشگر مالی اختصاصی است که برای اطلاع سریع و یک‌نگاه از قیمت جهانی نفت خام BRENT طراحی شده است.</string>
+    <string name="about_purpose_p2">این برنامه بر پایه اصل سادگی و دقت ساخته شده و ویجت صفحه اصلی را به عنوان رابط اصلی در اولویت قرار می‌دهد تا از شلوغی، تبلیغات، ردیابی و اطلاعات اضافی جلوگیری کند.</string>
+
+    <string name="about_widget_title">ویجت صفحه اصلی</string>
+    <string name="about_widget_desc">HAWKLYX یک ویجت کم‌مصرف 3×2 برای Android ارائه می‌دهد تا قیمت نفت خام BRENT را مستقیماً از صفحه اصلی دنبال کنید.</string>
+    <string name="about_widget_howto_label">نحوه افزودن ویجت</string>
+    <string name="about_widget_howto_desc">صفحه اصلی را لمس طولانی کنید، بخش Widgets را انتخاب نمایید، HAWKLYX را بیابید و ویجت 3×2 را قرار دهید.</string>
+
+    <string name="about_architecture_title">معماری لبه و امنیت</string>
+    <string name="about_architecture_p1">HAWKLYX از مدل امنیتی بدون اعتماد (Zero-Trust) در سمت کلاینت استفاده می‌کند. نه برنامه Android و نه ویجت، هیچ کلید یا توکن API ذخیره نمی‌کنند.</string>
+    <string name="about_architecture_p2">درخواست‌ها از طریق یک Cloudflare Worker پایدار و با هماهنگی Durable Object پردازش می‌شوند. این هماهنگ‌کننده مدیریت مجموعه کلیدهای مجاز، ادغام درخواست‌ها، کنترل بازه منطقی قیمت ($10 تا $250 برای هر بشکه) و امنیت fail-closed را بر عهده دارد.</string>
+
+    <string name="about_cadence_title">چرخه بروزرسانی و سیاست سهمیه</string>
+    <string name="about_background_cadence_label">چرخه پس‌زمینه</string>
+    <string name="about_background_cadence_value">برنامه 5 دقیقه‌ای</string>
+    <string name="about_offline_fallback_label">حالت بدون اتصال</string>
+    <string name="about_offline_fallback_value">حفظ آخرین داده معتبر</string>
+
+    <string name="about_links_title">پیوندهای توسعه‌دهنده و پروژه</string>
+    <string name="about_links_desc">از وب‌سایت Portfolio سازنده و مخزن متن‌باز GitHub در زیر بازدید کنید:</string>
+    <string name="cd_open_in_browser">باز کردن %1$s در مرورگر</string>
+    <string name="cd_open_provider_website">باز کردن وب‌سایت %1$s</string>
+
+    <string name="about_system_specs_title">مشخصات سیستم</string>
+    <string name="spec_app_version">نسخه برنامه</string>
+    <string name="spec_app_id">شناسه برنامه (Application ID)</string>
+    <string name="spec_target_sdk">نسخه هدف Android SDK</string>
+    <string name="spec_min_sdk">حداقل نسخه Android SDK</string>
+    <string name="spec_market_data_provider">تأمین‌کننده داده‌های بازار</string>
+</resources>

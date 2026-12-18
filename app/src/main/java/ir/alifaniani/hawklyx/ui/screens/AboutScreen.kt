@@ -1,5 +1,6 @@
 package ir.alifaniani.hawklyx.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,18 +34,21 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.alifaniani.hawklyx.R
@@ -57,6 +61,8 @@ import ir.alifaniani.hawklyx.ui.theme.HawklyxSurfaceVariant
 import ir.alifaniani.hawklyx.ui.theme.HawklyxTextMuted
 import ir.alifaniani.hawklyx.ui.theme.HawklyxTextPrimary
 import ir.alifaniani.hawklyx.ui.theme.HawklyxTextSecondary
+import ir.alifaniani.hawklyx.util.LocalAppLanguage
+import ir.alifaniani.hawklyx.util.appString
 
 @Composable
 fun AboutScreen(
@@ -66,6 +72,14 @@ fun AboutScreen(
 ) {
     val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
+    val isRtl = LocalAppLanguage.current.isRtl
+    val bodyLineHeight = if (isRtl) 24.sp else 22.sp
+    val defaultSource = appString(R.string.market_data_default)
+    val upstreamSourceValue = if (observation == null || observation.source.isBlank() || observation.source == "Market Data") {
+        defaultSource
+    } else {
+        observation.source
+    }
 
     Column(
         modifier = modifier
@@ -75,27 +89,30 @@ fun AboutScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Navigation Bar
+        // Navigation Bar (bounded full-surface ripple matching Home action bar)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
+            Surface(
                 onClick = onNavigateBack,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(HawklyxSurfaceVariant)
-                    .border(1.dp, HawklyxBorder, CircleShape)
+                shape = RoundedCornerShape(12.dp),
+                color = HawklyxSurfaceVariant,
+                border = BorderStroke(1.dp, HawklyxBorder),
+                modifier = Modifier.size(44.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Return to Home",
-                    tint = HawklyxTextPrimary
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = appString(R.string.cd_return_home),
+                        tint = HawklyxTextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(16.dp))
             Text(
-                text = "About HAWKLYX",
+                text = appString(R.string.about_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = HawklyxTextPrimary
             )
@@ -106,21 +123,21 @@ fun AboutScreen(
 
         // Section: Product Purpose
         AboutSectionCard(
-            title = "PURPOSE & PHILOSOPHY",
+            title = appString(R.string.about_purpose_title),
             icon = Icons.Default.Shield
         ) {
             Text(
-                text = "HAWKLYX is a dedicated financial monitor engineered for rapid, glanceable awareness of global Brent crude oil prices.",
+                text = appString(R.string.about_purpose_p1),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = 22.sp,
+                    lineHeight = bodyLineHeight,
                     color = HawklyxTextSecondary
                 )
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Built on the philosophy of Minimal Precision, the experience prioritizes the home-screen widget as the primary interface, eliminating dashboard bloat, ads, tracking, and speculative clutter.",
+                text = appString(R.string.about_purpose_p2),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = 22.sp,
+                    lineHeight = bodyLineHeight,
                     color = HawklyxTextSecondary
                 )
             )
@@ -128,13 +145,13 @@ fun AboutScreen(
 
         // Section: Home-Screen Widget (Relocated and refined notice)
         AboutSectionCard(
-            title = "HOME-SCREEN WIDGET",
+            title = appString(R.string.about_widget_title),
             icon = Icons.Default.Widgets
         ) {
             Text(
-                text = "HAWKLYX provides an ultra-low-overhead 3×2 Android home-screen widget for instant, glanceable Brent crude monitoring directly from your launcher.",
+                text = appString(R.string.about_widget_desc),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = 22.sp,
+                    lineHeight = bodyLineHeight,
                     color = HawklyxTextSecondary
                 )
             )
@@ -165,7 +182,7 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "How to add the widget",
+                        text = appString(R.string.about_widget_howto_label),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.sp,
                             color = HawklyxTextMuted,
@@ -174,10 +191,10 @@ fun AboutScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Long-press your home screen, select Widgets, locate HAWKLYX, and place the 3×2 widget.",
+                        text = appString(R.string.about_widget_howto_desc),
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = 13.sp,
-                            lineHeight = 18.sp,
+                            lineHeight = if (isRtl) 20.sp else 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = HawklyxTextPrimary
                         )
@@ -188,21 +205,21 @@ fun AboutScreen(
 
         // Section: Architecture & Zero-Trust Security
         AboutSectionCard(
-            title = "EDGE ARCHITECTURE & SECURITY",
+            title = appString(R.string.about_architecture_title),
             icon = Icons.Default.Layers
         ) {
             Text(
-                text = "HAWKLYX enforces a zero-trust client model. Neither the Android app nor the widget stores API tokens or upstream keys.",
+                text = appString(R.string.about_architecture_p1),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = 22.sp,
+                    lineHeight = bodyLineHeight,
                     color = HawklyxTextSecondary
                 )
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Requests route through a resilient Cloudflare Worker coordinated by a Durable Object. The coordinator manages an authorized multi-account pool, request coalescing, strict price sanity bounds ($10 to $250/bbl), and fail-closed security.",
+                text = appString(R.string.about_architecture_p2),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = 22.sp,
+                    lineHeight = bodyLineHeight,
                     color = HawklyxTextSecondary
                 )
             )
@@ -210,64 +227,65 @@ fun AboutScreen(
 
         // Section: Cadence & Policies (Redesigned responsive layout, quota row removed)
         AboutSectionCard(
-            title = "REFRESH CADENCE & QUOTA POLICIES",
+            title = appString(R.string.about_cadence_title),
             icon = Icons.Default.Speed
         ) {
             InformationRow(
-                label = "Background Cadence",
-                value = "15-minute schedule"
+                label = appString(R.string.about_background_cadence_label),
+                value = appString(R.string.about_background_cadence_value)
             )
             InformationRow(
-                label = "Manual Refresh Limit",
-                value = "3-minute cooldown"
-            )
-            InformationRow(
-                label = "Offline Fallback",
-                value = "Last-known-good persistence",
+                label = appString(R.string.about_offline_fallback_label),
+                value = appString(R.string.about_offline_fallback_value),
                 showDivider = false
             )
         }
 
         // Section: Market Specifications (Stacked responsive layout matching Refresh Cadence)
         AboutSectionCard(
-            title = "MARKET SPECIFICATIONS",
+            title = appString(R.string.market_specs_title),
             icon = Icons.Default.Assessment
         ) {
             InformationRow(
-                label = "Commodity Benchmark",
-                value = observation?.name ?: "Brent Crude Oil"
+                label = appString(R.string.spec_commodity_benchmark),
+                value = if (isRtl) appString(R.string.instrument_brent_full) else (observation?.name ?: appString(R.string.instrument_brent_full))
             )
             InformationRow(
-                label = "Contract Symbol",
-                value = observation?.code ?: "BRENT_CRUDE_USD"
+                label = appString(R.string.spec_contract_symbol),
+                value = observation?.code ?: "BRENT_CRUDE_USD",
+                forceLtrValue = true
             )
             InformationRow(
-                label = "Denomination",
-                value = "USD per barrel (bbl)"
+                label = appString(R.string.spec_denomination),
+                value = appString(R.string.unit_usd_bbl_full)
             )
             InformationRow(
-                label = "Edge Upstream Source",
-                value = observation?.source ?: "OilPriceAPI"
+                label = appString(R.string.spec_edge_upstream_source),
+                value = upstreamSourceValue
             )
             InformationRow(
-                label = "Edge Coordination",
-                value = "Cloudflare Durable Object"
+                label = appString(R.string.spec_edge_coordination),
+                value = "Cloudflare Durable Object",
+                forceLtrValue = true
             )
             InformationRow(
-                label = "Refresh Schedule",
-                value = "15-min cadence (3-min cooldown)",
+                label = appString(R.string.spec_refresh_schedule),
+                value = appString(R.string.spec_refresh_schedule_value),
                 showDivider = false
             )
         }
 
         // Section: Project & Developer Links (Simplified titles with matching trailing icons)
         AboutSectionCard(
-            title = "DEVELOPER & PROJECT LINKS",
+            title = appString(R.string.about_links_title),
             icon = Icons.Default.Code
         ) {
             Text(
-                text = "Explore the creator's portfolio and the open-source GitHub repository below:",
-                style = MaterialTheme.typography.bodyMedium.copy(color = HawklyxTextSecondary)
+                text = appString(R.string.about_links_desc),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    lineHeight = if (isRtl) 22.sp else 18.sp,
+                    color = HawklyxTextSecondary
+                )
             )
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -292,29 +310,34 @@ fun AboutScreen(
 
         // Section: Technical Specifications (Matching stacked responsive layout)
         AboutSectionCard(
-            title = "SYSTEM SPECIFICATIONS",
+            title = appString(R.string.about_system_specs_title),
             icon = Icons.Default.Security
         ) {
             InformationRow(
-                label = "Application Version",
-                value = "1.0.0 (Build 1)"
+                label = appString(R.string.spec_app_version),
+                value = "1.5.0 (Build 3)",
+                forceLtrValue = true
             )
             InformationRow(
-                label = "Application ID",
-                value = "ir.alifaniani.hawklyx"
+                label = appString(R.string.spec_app_id),
+                value = "ir.alifaniani.hawklyx",
+                forceLtrValue = true
             )
             InformationRow(
-                label = "Target Android SDK",
-                value = "Android 15 (API 37)"
+                label = appString(R.string.spec_target_sdk),
+                value = "Android 15 (API 37)",
+                forceLtrValue = true
             )
             InformationRow(
-                label = "Minimum Android SDK",
-                value = "Android 8.0 (API 26)"
+                label = appString(R.string.spec_min_sdk),
+                value = "Android 8.0 (API 26)",
+                forceLtrValue = true
             )
-            InformationRow(
-                label = "Data Provider",
-                value = "OilPriceAPI (Personal License)",
-                showDivider = false
+            MarketProviderAttributionCard(
+                label = appString(R.string.spec_market_data_provider),
+                providerName = "TickerLayer",
+                displayUrl = "tickerlayer.com",
+                onClick = { uriHandler.openUri("https://tickerlayer.com") }
             )
         }
 
@@ -324,6 +347,7 @@ fun AboutScreen(
 
 @Composable
 private fun HeroBrandCard() {
+    val isRtl = LocalAppLanguage.current.isRtl
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -336,7 +360,7 @@ private fun HeroBrandCard() {
         // Direct prominent falcon artwork without redundant outer icon container
         Image(
             painter = painterResource(id = R.drawable.hawklyx_logo),
-            contentDescription = "HAWKLYX Falcon Brand Mark",
+            contentDescription = appString(R.string.cd_hawklyx_brand_mark),
             modifier = Modifier.size(128.dp),
             contentScale = ContentScale.Fit
         )
@@ -344,7 +368,7 @@ private fun HeroBrandCard() {
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "HAWKLYX",
+            text = appString(R.string.app_name),
             style = MaterialTheme.typography.headlineMedium.copy(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 3.sp,
@@ -353,9 +377,9 @@ private fun HeroBrandCard() {
         )
 
         Text(
-            text = "Brent Crude Price Monitor",
+            text = appString(R.string.app_subtitle),
             style = MaterialTheme.typography.labelMedium.copy(
-                letterSpacing = 1.sp,
+                letterSpacing = if (isRtl) 0.sp else 1.sp,
                 color = HawklyxEmerald
             )
         )
@@ -368,6 +392,7 @@ private fun AboutSectionCard(
     icon: ImageVector,
     content: @Composable () -> Unit
 ) {
+    val isRtl = LocalAppLanguage.current.isRtl
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -398,7 +423,7 @@ private fun AboutSectionCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    letterSpacing = 1.sp,
+                    letterSpacing = if (isRtl) 0.sp else 1.sp,
                     fontWeight = FontWeight.Bold,
                     color = HawklyxTextSecondary
                 )
@@ -416,7 +441,8 @@ private fun AboutSectionCard(
 private fun InformationRow(
     label: String,
     value: String,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    forceLtrValue: Boolean = false
 ) {
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -435,17 +461,101 @@ private fun InformationRow(
                 )
             )
             Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = HawklyxTextPrimary
+            if (forceLtrValue) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HawklyxTextPrimary
+                        )
+                    )
+                }
+            } else {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HawklyxTextPrimary
+                    )
                 )
-            )
+            }
         }
         if (showDivider) {
             HorizontalDivider(color = HawklyxBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+        }
+    }
+}
+
+@Composable
+private fun MarketProviderAttributionCard(
+    label: String,
+    providerName: String,
+    displayUrl: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                color = HawklyxTextMuted,
+                fontWeight = FontWeight.Normal
+            )
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(HawklyxSurfaceVariant)
+                .border(1.dp, HawklyxBorder, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Language,
+                contentDescription = null,
+                tint = HawklyxEmerald,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = providerName,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HawklyxTextPrimary
+                        )
+                    )
+                }
+                Spacer(modifier = Modifier.height(1.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = displayUrl,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            color = HawklyxTextMuted
+                        )
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = appString(R.string.cd_open_provider_website, providerName),
+                tint = HawklyxTextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -477,26 +587,30 @@ private fun ExternalLinkTile(
         Column(
             modifier = Modifier.weight(1f)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = HawklyxTextPrimary
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = HawklyxTextPrimary
+                    )
                 )
-            )
+            }
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = url,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 12.sp,
-                    color = HawklyxTextMuted
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        color = HawklyxTextMuted
+                    )
                 )
-            )
+            }
         }
         Spacer(modifier = Modifier.width(10.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-            contentDescription = "Open $title in browser",
+            contentDescription = appString(R.string.cd_open_in_browser, title),
             tint = HawklyxTextSecondary,
             modifier = Modifier.size(18.dp)
         )

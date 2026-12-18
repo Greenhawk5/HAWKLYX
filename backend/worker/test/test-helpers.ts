@@ -20,6 +20,16 @@ interface ObservationRow {
   updated_at: number;
 }
 
+interface OperatorFetchAttemptRow {
+  operation_id: string;
+  slot: number;
+  status: string;
+  provider_outcome: string;
+  provider_contacted: number | null;
+  observation_timestamp: string | null;
+  created_at: number;
+}
+
 export interface PriceObservationRow {
   id: number;
   instrument: string;
@@ -55,8 +65,12 @@ export class MockSqlStorageEngine {
   public systemState = new Map<string, string>();
   public accountUsage = new Map<number, AccountUsageRow>();
   public observations = new Map<string, ObservationRow>();
+  public operatorFetchAttempts = new Map<string, OperatorFetchAttemptRow>();
   public priceObservations = new Map<string, PriceObservationRow>();
   public priceDailyRollups = new Map<string, PriceDailyRollupRow>();
+  public writeCount = 0;
+  public transactionCount = 0;
+  public alarmSetCount = 0;
   private nextObsId = 1;
 
   public createStorage(): SqlStorage {
@@ -71,6 +85,7 @@ export class MockSqlStorageEngine {
 
       exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: any[]): SqlStorageCursor<T> {
         const q = query.trim().replace(/\s+/g, " ");
+        if (!q.toUpperCase().startsWith("SELECT")) engine.writeCount++;
 
         // CREATE TABLE / INDEX statements
         if (q.toUpperCase().startsWith("CREATE TABLE") || q.toUpperCase().startsWith("CREATE INDEX")) {
@@ -90,6 +105,42 @@ export class MockSqlStorageEngine {
             value: v,
           }));
           return createCursor<T>(rows as unknown as T[]);
+        }
+
+        if (q.includes("FROM operator_fetch_attempts WHERE operation_id =")) {
+          const row = engine.operatorFetchAttempts.get(String(bindings[0]));
+          return createCursor<T>(row ? ([row] as unknown as T[]) : []);
+        }
+
+        if (q.startsWith("INSERT INTO operator_fetch_attempts")) {
+          const row: OperatorFetchAttemptRow = {
+            operation_id: String(bindings[0]),
+            slot: Number(bindings[1]),
+            status: String(bindings[2]),
+            provider_outcome: String(bindings[3]),
+            provider_contacted: bindings[4] === null ? null : Number(bindings[4]),
+            observation_timestamp: bindings[5] === null ? null : String(bindings[5]),
+            created_at: Number(bindings[6]),
+          };
+          if (engine.operatorFetchAttempts.has(row.operation_id)) throw new Error("duplicate operator operation");
+          engine.operatorFetchAttempts.set(row.operation_id, row);
+          return emptyCursor<T>();
+        }
+
+        if (q.startsWith("UPDATE operator_fetch_attempts")) {
+          const isContactUpdate = q.includes("SET provider_contacted = ?");
+          const row = engine.operatorFetchAttempts.get(String(isContactUpdate ? bindings[1] : bindings[4]));
+          if (row) {
+            if (isContactUpdate) {
+              row.provider_contacted = Number(bindings[0]);
+            } else {
+              row.status = String(bindings[0]);
+              row.provider_outcome = String(bindings[1]);
+              row.provider_contacted = Number(bindings[2]);
+              row.observation_timestamp = bindings[3] === null ? null : String(bindings[3]);
+            }
+          }
+          return emptyCursor<T>();
         }
 
         if (q.includes("INSERT OR REPLACE INTO system_state") || q.includes("INSERT OR IGNORE INTO system_state")) {
@@ -122,9 +173,12 @@ export class MockSqlStorageEngine {
         }
 
         if (q.includes("UPDATE account_usage")) {
+          const maxQuota = Number(bindings[0] ?? 50);
           for (const row of engine.accountUsage.values()) {
+            const isInternalExhaustion = row.quarantine_reason === "ACCOUNT_LIMIT" ||
+              (row.quarantine_reason === "EXHAUSTED" && row.used_today >= maxQuota);
             row.used_today = 0;
-            if (row.quarantine_reason === "EXHAUSTED") {
+            if (isInternalExhaustion) {
               row.quarantined_until = null;
               row.quarantine_reason = null;
             }
@@ -346,7 +400,11 @@ export function createMockDurableObjectState(engine: MockSqlStorageEngine = new 
     },
     storage: {
       sql,
-      setAlarm: async () => {},
+      transactionSync: (fn: () => unknown) => {
+        engine.transactionCount++;
+        return fn();
+      },
+      setAlarm: async () => { engine.alarmSetCount++; },
       getAlarm: async () => null,
       deleteAlarm: async () => {},
     } as any,
@@ -362,18 +420,20 @@ export function createMockDurableObjectState(engine: MockSqlStorageEngine = new 
   return mockState as DurableObjectState;
 }
 
-export const sampleValidPriceResponse = (price: number = 82.5, stale: boolean = false, synthetic: boolean = false) => ({
-  status: "success",
-  data: {
-    price,
-    formatted: `$${price.toFixed(2)}`,
-    currency: "USD",
-    code: "BRENT_CRUDE_USD",
-    created_at: "2026-10-18T10:00:00Z",
-    as_of: "2026-10-18T09:55:00Z",
-    collected_at: "2026-10-18T10:00:05Z",
-    stale,
-    synthetic,
-    source: "OilPriceAPI",
-  },
+export const sampleValidPriceResponse = (
+  price: number = 82.5,
+  updatedIso: string = "2026-10-14T13:55:00Z",
+  extra: Record<string, unknown> = {}
+) => ({
+  symbol: "BRENTUSD",
+  bid: Math.round((price - 0.02) * 1000) / 1000,
+  ask: Math.round((price + 0.02) * 1000) / 1000,
+  bid_size: 48,
+  ask_size: 70,
+  last_price: price,
+  last_timestamp: Date.parse(updatedIso),
+  prev_close: 82.0,
+  change: Math.round((price - 82.0) * 1000) / 1000,
+  change_percent: Math.round(((price - 82.0) / 82.0) * 100000) / 1000,
+  ...extra,
 });

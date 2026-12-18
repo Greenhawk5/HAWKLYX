@@ -34,10 +34,10 @@ describe("HAWKLYX Phase 1 & 2: Historical Storage & Read-Only History API", () =
   beforeEach(() => {
     mockEngine = new MockSqlStorageEngine();
     env = {
-      OILPRICEAPI_KEY_1: "test-key-1",
-      GLOBAL_DAILY_BUDGET: "250",
-      AUTOMATIC_RESERVE_BUDGET: "110",
-      MANUAL_BUDGET_CAP: "140",
+      TICKERLAYER_API_KEY_1: "test-key-1",
+      GLOBAL_DAILY_BUDGET: "300",
+      AUTOMATIC_RESERVE_BUDGET: "290",
+      MANUAL_BUDGET_CAP: "10",
     };
     currentTimeMs = Date.parse("2026-10-18T10:05:00Z");
     const ctx = createMockDurableObjectState(mockEngine);

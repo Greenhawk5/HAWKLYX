@@ -1,5 +1,6 @@
 package ir.alifaniani.hawklyx.widget
 
+import androidx.annotation.StringRes
 import ir.alifaniani.hawklyx.R
 import ir.alifaniani.hawklyx.data.model.BrentPriceObservation
 import ir.alifaniani.hawklyx.data.model.DataFreshnessStatus
@@ -21,7 +22,10 @@ data class WidgetVisualTheme(
     val isMarketClosed: Boolean,
     val isStaleOrOffline: Boolean,
     val isRefreshing: Boolean,
-    val sessionDirection: PriceDirection = PriceDirection.NEUTRAL
+    val sessionDirection: PriceDirection = PriceDirection.NEUTRAL,
+    @StringRes val badgeTextRes: Int = R.string.status_no_data,
+    @StringRes val statusMessageRes: Int = R.string.msg_awaiting_first_sync,
+    @StringRes val cadencePillTextRes: Int = R.string.widget_cadence_pending
 )
 
 object WidgetThemeResolver {
@@ -63,11 +67,14 @@ object WidgetThemeResolver {
                 badgeTextColorRes = R.color.hawklyx_emerald,
                 badgeBgRes = R.drawable.hawklyx_badge_emerald,
                 statusMessage = "Syncing with edge coordinator...",
-                cadencePillText = if (isClosed) "LAST CLOSE" else "15M CADENCE",
+                cadencePillText = if (isClosed) "LAST CLOSE" else "5M CADENCE",
                 isMarketClosed = isClosed,
                 isStaleOrOffline = false,
                 isRefreshing = true,
-                sessionDirection = sessionDirection
+                sessionDirection = sessionDirection,
+                badgeTextRes = R.string.status_refreshing,
+                statusMessageRes = R.string.msg_syncing,
+                cadencePillTextRes = if (isClosed) R.string.widget_cadence_last_close else R.string.widget_cadence_5m
             )
         }
 
@@ -83,7 +90,10 @@ object WidgetThemeResolver {
                 isMarketClosed = true,
                 isStaleOrOffline = false,
                 isRefreshing = false,
-                sessionDirection = sessionDirection
+                sessionDirection = sessionDirection,
+                badgeTextRes = R.string.status_market_closed,
+                statusMessageRes = R.string.msg_market_closed_last_price,
+                cadencePillTextRes = R.string.widget_cadence_last_close
             )
         }
 
@@ -94,12 +104,15 @@ object WidgetThemeResolver {
                 badgeText = "STALE",
                 badgeTextColorRes = R.color.hawklyx_amber,
                 badgeBgRes = R.drawable.hawklyx_badge_amber,
-                statusMessage = "Cached price observation • Tap to refresh",
+                statusMessage = "Cached price observation",
                 cadencePillText = "CACHED",
                 isMarketClosed = false,
                 isStaleOrOffline = true,
                 isRefreshing = false,
-                sessionDirection = sessionDirection
+                sessionDirection = sessionDirection,
+                badgeTextRes = R.string.status_stale,
+                statusMessageRes = R.string.msg_stale_observation,
+                cadencePillTextRes = R.string.widget_cadence_cached
             )
         }
 
@@ -115,7 +128,10 @@ object WidgetThemeResolver {
                 isMarketClosed = false,
                 isStaleOrOffline = true,
                 isRefreshing = false,
-                sessionDirection = sessionDirection
+                sessionDirection = sessionDirection,
+                badgeTextRes = R.string.status_unavailable,
+                statusMessageRes = R.string.msg_offline_preserving,
+                cadencePillTextRes = R.string.widget_cadence_offline
             )
         }
 
@@ -131,7 +147,10 @@ object WidgetThemeResolver {
                 isMarketClosed = false,
                 isStaleOrOffline = false,
                 isRefreshing = false,
-                sessionDirection = sessionDirection
+                sessionDirection = sessionDirection,
+                badgeTextRes = R.string.status_quota_limit,
+                statusMessageRes = R.string.msg_quota_exhausted,
+                cadencePillTextRes = R.string.widget_cadence_daily_limit
             )
         }
 
@@ -142,12 +161,15 @@ object WidgetThemeResolver {
                 badgeText = "LIVE",
                 badgeTextColorRes = R.color.hawklyx_emerald,
                 badgeBgRes = R.drawable.hawklyx_badge_emerald,
-                statusMessage = "Live energy quote • 15m cadence",
-                cadencePillText = "15M CADENCE",
+                statusMessage = "Live energy quote • 5m cadence",
+                cadencePillText = "5M CADENCE",
                 isMarketClosed = false,
                 isStaleOrOffline = false,
                 isRefreshing = false,
-                sessionDirection = sessionDirection
+                sessionDirection = sessionDirection,
+                badgeTextRes = R.string.status_fresh,
+                statusMessageRes = R.string.msg_live_quote_5m,
+                cadencePillTextRes = R.string.widget_cadence_5m
             )
         }
 
@@ -162,7 +184,10 @@ object WidgetThemeResolver {
             isMarketClosed = false,
             isStaleOrOffline = false,
             isRefreshing = false,
-            sessionDirection = sessionDirection
+            sessionDirection = sessionDirection,
+            badgeTextRes = R.string.status_no_data,
+            statusMessageRes = R.string.msg_awaiting_first_sync,
+            cadencePillTextRes = R.string.widget_cadence_pending
         )
     }
 }

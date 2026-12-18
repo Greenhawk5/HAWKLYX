@@ -27,7 +27,7 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
     } as unknown as ExecutionContext;
   }
 
-  function createMockScheduledController(scheduledTime: number = Date.now(), cron: string = "*/15 * * * *"): ScheduledController {
+  function createMockScheduledController(scheduledTime: number = Date.now(), cron: string = "*/5 * * * *"): ScheduledController {
     return {
       scheduledTime,
       cron,
@@ -35,21 +35,16 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
     } as unknown as ScheduledController;
   }
 
-  function sampleValidApiResponse(price: number, asOf: string, stale: boolean = false, synthetic: boolean = false) {
+  function sampleValidApiResponse(price: number, asOf: string) {
     return {
-      status: "success",
-      data: {
-        price,
-        formatted: `$${price.toFixed(2)}`,
-        currency: "USD",
-        code: "BRENT_CRUDE_USD",
-        as_of: asOf,
-        created_at: asOf,
-        collected_at: asOf,
-        stale,
-        synthetic,
-        source: "OilPriceAPI",
-      },
+      symbol: "BRENTUSD",
+      bid: Math.round((price - 0.02) * 1000) / 1000,
+      ask: Math.round((price + 0.02) * 1000) / 1000,
+      last_price: price,
+      last_timestamp: Date.parse(asOf),
+      prev_close: 82.0,
+      change: Math.round((price - 82.0) * 1000) / 1000,
+      change_percent: Math.round(((price - 82.0) / 82.0) * 100000) / 1000,
     };
   }
 
@@ -60,9 +55,9 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
     vi.setSystemTime(new Date("2026-10-14T14:00:00Z"));
 
     baseEnv = {
-      OILPRICEAPI_KEY_1: "test_key_1",
-      OILPRICEAPI_KEY_2: "test_key_2",
-      DEFAULT_UPSTREAM_INTERVAL_MINUTES: "15",
+      TICKERLAYER_API_KEY_1: "test_key_1",
+      TICKERLAYER_API_KEY_2: "test_key_2",
+      DEFAULT_UPSTREAM_INTERVAL_MINUTES: "5",
       MANUAL_REFRESH_COOLDOWN_SECONDS: "180",
       MAX_DAILY_QUOTA_PER_ACCOUNT: "50",
       GLOBAL_DAILY_BUDGET: "250",
@@ -137,7 +132,7 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
 
       try {
         await worker.scheduled(controller, envWithDO, ctx);
-        expect(spy).toHaveBeenCalledWith({ force: false, requestClass: "automatic" });
+        expect(spy).toHaveBeenCalledWith({ force: false, requestClass: "automatic", triggerSource: "cron" });
       } finally {
         globalThis.fetch = originalFetch;
       }
@@ -199,7 +194,21 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
         // Seed known-good observation from Friday close
         storageEngine.observations.set("last_known_good", {
           key: "last_known_good",
-          data: JSON.stringify(sampleValidApiResponse(85.5, "2026-10-16T21:55:00Z").data),
+          data: JSON.stringify({
+            code: "BRENT_CRUDE_USD",
+            name: "Brent Crude",
+            price: 85.5,
+            currency: "USD",
+            unit: "USD / barrel",
+            formatted: "$85.50",
+            as_of: "2026-10-16T21:55:00Z",
+            collected_at: null,
+            created_at: null,
+            fetched_at: "2026-10-16T21:55:00Z",
+            is_stale: false,
+            is_synthetic: false,
+            source: "Market Data",
+          }),
           updated_at: new Date("2026-10-16T21:55:00Z").getTime(),
         });
 
@@ -227,12 +236,13 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
   });
 
   describe("Cache Freshness Suppression", () => {
-    it("skips upstream call when cache is fresh within 15-minute window", async () => {
+    it("skips duplicate upstream calls within 4m30s and refreshes on the 5-minute Cron tick", async () => {
       let upstreamCalls = 0;
+      let updatedAt = "2026-10-14T14:00:00Z";
       const originalFetch = globalThis.fetch;
       globalThis.fetch = vi.fn().mockImplementation(async () => {
         upstreamCalls++;
-        return new Response(JSON.stringify(sampleValidApiResponse(82.0, "2026-10-14T14:00:00Z")), {
+        return new Response(JSON.stringify(sampleValidApiResponse(82.0, updatedAt)), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -246,17 +256,14 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
         await worker.scheduled(controller, envWithDO, ctx);
         expect(upstreamCalls).toBe(1);
 
-        // Advance clock by 5 minutes (still within 15-minute freshness interval)
-        vi.advanceTimersByTime(5 * 60 * 1000);
-
-        // Run 2: Cache is fresh -> skips upstream call completely
+        // Advance clock by 2 minutes (still inside 5m window minus jitter)
+        vi.advanceTimersByTime(2 * 60 * 1000);
         await worker.scheduled(controller, envWithDO, ctx);
-        expect(upstreamCalls).toBe(1); // Call count unchanged!
+        expect(upstreamCalls).toBe(1);
 
-        // Advance clock by another 11 minutes (total 16 minutes > 15-minute freshness)
-        vi.advanceTimersByTime(11 * 60 * 1000);
-
-        // Run 3: Cache is expired -> fetches upstream again
+        // Advance to T+4m58s (simulating 2s latency on prior fetch) -> Cron MUST still refresh
+        vi.advanceTimersByTime(2 * 60 * 1000 + 58 * 1000);
+        updatedAt = "2026-10-14T14:05:00Z";
         await worker.scheduled(controller, envWithDO, ctx);
         expect(upstreamCalls).toBe(2);
       } finally {
@@ -418,10 +425,10 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
       }
     });
 
-    it("strictly rejects synthetic and stale observations from entering SQLite history", async () => {
+    it("rejects malformed TickerLayer payloads from entering SQLite history", async () => {
       const originalFetch = globalThis.fetch;
       globalThis.fetch = vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(sampleValidApiResponse(85.0, "2026-10-14T14:00:00Z", false, true)), {
+        new Response(JSON.stringify({ symbol: "WTIUSD", last_price: 85.0, last_timestamp: Date.parse("2026-10-14T14:00:00Z") }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         })
@@ -433,7 +440,7 @@ describe("Autonomous Server-Side Price Collection (Cron Trigger & Coordinator In
 
         await worker.scheduled(controller, envWithDO, ctx);
 
-        // Verify synthetic observation was NOT recorded into price_observations
+        // Verify invalid response was NOT recorded into price_observations
         expect(storageEngine.priceObservations.size).toBe(0);
 
         // Verify history endpoint returns empty
