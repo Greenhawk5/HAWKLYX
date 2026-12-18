@@ -363,6 +363,7 @@ function createCursor<T extends Record<string, SqlStorageValue>>(items: T[]): Sq
       if (items.length === 0) throw new Error("No rows returned from query");
       return items[0];
     },
+    close: () => {},
     next: () => {
       if (index < items.length) {
         return { value: items[index++], done: false };
